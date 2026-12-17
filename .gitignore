@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Env and secrets
+.env
+.env.*
+!.env.example
+
+# Local data (DB, WAL/SHM, backups): nunca se commitea
+/data/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

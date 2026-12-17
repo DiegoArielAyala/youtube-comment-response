@@ -1,0 +1,80 @@
+{
+  "kind": "youtube#commentThreadListResponse",
+  "etag": "fixture-threads-page-1",
+  "nextPageToken": "1",
+  "pageInfo": {"totalResults": 3, "resultsPerPage": 100},
+  "items": [
+    {
+      "kind": "youtube#commentThread",
+      "etag": "fixture-thread-a",
+      "id": "thr_A",
+      "snippet": {
+        "channelId": "UC_CHANNEL",
+        "videoId": "vid_001",
+        "topLevelComment": {
+          "kind": "youtube#comment",
+          "etag": "fixture-comment-a",
+          "id": "thr_A",
+          "snippet": {
+            "authorChannelId": {"value": "UC_FAN_1"},
+            "authorDisplayName": "Fan One",
+            "authorProfileImageUrl": "https://example.invalid/a.jpg",
+            "textDisplay": "Hello <b>world</b>",
+            "textOriginal": "Hello world",
+            "canRate": true,
+            "viewerRating": "none",
+            "likeCount": 3,
+            "moderationStatus": "published",
+            "publishedAt": "2026-12-10T12:00:00.000Z"
+          }
+        },
+        "replies": {
+          "comments": [
+            {
+              "kind": "youtube#comment",
+              "etag": "fixture-comment-a1-partial",
+              "id": "rA1",
+              "snippet": {
+                "authorChannelId": {"value": "UC_FAN_2"},
+                "authorDisplayName": "Fan Two",
+                "textOriginal": "First reply (partial snippet only)",
+                "parentId": "thr_A",
+                "publishedAt": "2026-12-10T12:05:00.000Z"
+              }
+            }
+          ]
+        },
+        "totalReplyCount": 2,
+        "canReply": true,
+        "isPublic": true
+      }
+    },
+    {
+      "kind": "youtube#commentThread",
+      "etag": "fixture-thread-b",
+      "id": "thr_B",
+      "snippet": {
+        "channelId": "UC_CHANNEL",
+        "videoId": "vid_001",
+        "topLevelComment": {
+          "kind": "youtube#comment",
+          "etag": "fixture-comment-b",
+          "id": "thr_B",
+          "snippet": {
+            "authorChannelId": {"value": "UC_FAN_3"},
+            "authorDisplayName": "Fan Three",
+            "textOriginal": "No replies here",
+            "canRate": true,
+            "viewerRating": "none",
+            "likeCount": 0,
+            "moderationStatus": "published",
+            "publishedAt": "2026-12-11T09:30:00Z"
+          }
+        },
+        "totalReplyCount": 0,
+        "canReply": true,
+        "isPublic": true
+      }
+    }
+  ]
+}

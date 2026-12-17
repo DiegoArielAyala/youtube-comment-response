@@ -1,0 +1,6 @@
+{
+  "kind": "youtube#commentListResponse",
+  "etag": "fixture-replies-empty",
+  "pageInfo": {"totalResults": 0, "resultsPerPage": 100},
+  "items": []
+}

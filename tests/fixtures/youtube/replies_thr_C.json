@@ -1,0 +1,24 @@
+{
+  "kind": "youtube#commentListResponse",
+  "etag": "fixture-replies-c",
+  "pageInfo": {"totalResults": 1, "resultsPerPage": 100},
+  "items": [
+    {
+      "kind": "youtube#comment",
+      "etag": "fixture-reply-c1",
+      "id": "rC1",
+      "snippet": {
+        "authorChannelId": {"value": "UC_FAN_6"},
+        "authorDisplayName": "Fan Six",
+        "textOriginal": "Reply on the second video",
+        "parentId": "thr_C",
+        "canRate": true,
+        "viewerRating": "none",
+        "likeCount": 0,
+        "moderationStatus": "published",
+        "publishedAt": "2026-12-11T10:05:00Z",
+        "videoId": "vid_002"
+      }
+    }
+  ]
+}

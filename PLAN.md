@@ -1,0 +1,581 @@
+# PLAN — YouTube Comment Responder
+
+**Versión:** 1.0  
+**Fecha:** 2026-12-10  
+**Estado:** aprobado para implementación por fases  
+**Dueño:** un solo canal de YouTube  
+**Costo objetivo:** $0 (free tier estricto)
+
+---
+
+## 1. Resumen
+
+Aplicación que corre 24/7 en una VM **Oracle Cloud Always Free**, detecta comentarios nuevos en **todos los videos de un canal**, genera un borrador de respuesta con **Google Gemini (free tier)** imitando el estilo del youtuber, y envía **un email por comentario** con opciones de **publicar (1 clic + deshacer 5 min)**, **editar** y **no responder**. **Nada se publica sin una acción humana explícita.**
+
+El panel de revisión se expone de forma **privada mediante Tailscale Serve** (sin dominio, sin costo, sin puertos públicos).
+
+---
+
+## 2. Decisiones cerradas
+
+| Área | Decisión |
+|---|---|
+| Backend | Python 3.11+ / FastAPI / Uvicorn |
+| Base de datos | SQLite + SQLAlchemy 2.0 |
+| IA | Google Gemini, **solo free tier** |
+| Email | Gmail SMTP + App Password |
+| Hosting | Oracle Cloud Always Free (Ampere A1, 2 OCPU / 12 GB) |
+| Acceso al panel | Tailscale Serve (privado, URL estable `*.ts.net`) |
+| Auth | Admin único + capa de red + links firmados (sin registro de usuarios) |
+| Alcance | 1 canal, todos los videos, top-level + respuestas dirigidas al youtuber |
+| Estilo | Bootstrap desde historial + perfil versionado + auto-actualización por ediciones |
+| Publicación | 1 clic desde email + deshacer 5 minutos |
+| Backups | Oracle Object Storage + PC/NAS por Tailscale |
+| Reclaim de Oracle | Aceptado, con backups, healthcheck y runbook |
+| Costo | $0, sin billing en Google, sin upgrade en Oracle |
+
+---
+
+## 3. Alcance y no-alcance
+
+### Incluido
+- Comentarios **nuevos de terceros** en todos los videos del canal.
+- Comentarios top-level.
+- Respuestas directas a comentarios del youtuber.
+- Spam (respuesta corta y genérica) y emoji-only (respuesta con emoji del estilo).
+- Email por cada comentario, con publicar / editar / no responder.
+- Aprendizaje de estilo desde respuestas históricas y ediciones.
+- Publicación con aprobación humana y deshacer.
+- Panel privado, auditoría, backups, monitoreo y runbook.
+
+### Fuera de alcance (por ahora)
+- Multi-canal y multiusuario.
+- Live chat, estrenos y posts de comunidad (otra API).
+- Responder todo el árbol de replies (solo top-level y dirigidas al youtuber).
+- Fine-tuning de modelos (no disponible en free tier).
+- Auto-publicación sin humano.
+- Cualquier servicio pago.
+
+---
+
+## 4. Flujo funcional
+
+```
+Scheduler (cada 30–60 min) o botón "Revisar ahora"
+        │
+        ▼
+YouTube Data API: threads del canal (paginado)
+        │
+        ▼
+Construir árbol del thread + leer TODAS las replies
+        │
+        ▼
+Filtros:
+  - excluir comentarios propios
+  - excluir ya respondidos (YouTube o servicio)
+  - excluir resueltos
+  - excluir ya procesados (dedup)
+        │
+        ▼
+Clasificación local:
+  - emoji-only  → respuesta local con paleta de emojis (sin IA)
+  - resto       → Gemini (normal / pregunta / spam)
+        │
+        ▼
+Guardar borrador + email (1 por comentario)
+        │
+        ▼
+Humano:
+  - Publicar (1 clic) → comments.insert → deshacer 5 min
+  - Editar → página web → guardar/publicar
+  - No responder → estado resolved (no vuelve)
+        │
+        ▼
+Auditoría + aprendizaje de estilo (diffs)
+```
+
+---
+
+## 5. Arquitectura
+
+```
+┌────────────────────── Oracle Cloud VM (Always Free) ──────────────────────┐
+│                                                                           │
+│  Uvicorn/FastAPI (127.0.0.1:8000)                                        │
+│    ├── Panel + rutas de revisión                                          │
+│    ├── APScheduler (cada 30–60 min)                                       │
+│    ├── pipeline: YouTube → filtros → Gemini → DB → Gmail                   │
+│    └── SQLite (data/app.db)                                               │
+│                                                                           │
+│  systemd (servicio no-root)                                               │
+│  Tailscale Serve → HTTPS privado *.ts.net                                 │
+│  Backups → Oracle Object Storage + PC/NAS                                  │
+│  Healthcheck → healthchecks.io                                            │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+**Principios:**
+- Uvicorn escucha solo en `127.0.0.1`; no hay puertos públicos.
+- Tailscale es la única vía de acceso al panel.
+- SQLite es suficiente para 1–2 comentarios/día (margen a 50/día).
+- El scheduler corre dentro del proceso; un lock evita ciclos solapados.
+
+---
+
+## 6. Modelo de datos
+
+Todas las tablas llevan `channel_id` para facilitar una futura expansión.
+
+| Tabla | Campos principales |
+|---|---|
+| `channels` | `id`, `channel_id` (UC…), `title`, `refresh_token_enc`, `access_token_enc`, `token_expires_at`, `watermark_at`, `last_synced_at` |
+| `videos` | `id`, `video_id`, `channel_id`, `title`, `published_at`, `comments_disabled`, `last_checked_at` |
+| `comments` | `id`, `comment_id` (unique), `thread_id`, `parent_id`, `depth`, `video_id`, `channel_id`, `author_channel_id`, `author_name`, `text`, `language`, `published_at`, `status`, `youtube_reply_exists`, `fetched_at` |
+| `drafts` | `id`, `comment_id` (unique), `model`, `prompt_version`, `text_original`, `text_edited`, `language`, `category`, `length`, `confidence`, `tokens_in`, `tokens_out`, `created_at` |
+| `decisions` | `id`, `draft_id`, `action` (`publish`/`edit`/`reject`/`resolve`/`undo`), `decided_at`, `published_comment_id`, `error` |
+| `approval_tokens` | `id`, `draft_id`, `action`, `token_hash`, `expires_at`, `used_at` |
+| `style_profiles` | `id`, `version`, `profile_json`, `source`, `created_at`, `active` |
+| `style_examples` | `id`, `channel_id`, `comment_id`, `text`, `source` (`history`/`edited`), `language`, `created_at` |
+| `settings` | `key`, `value` (JSON) |
+| `runs` | `id`, `started_at`, `finished_at`, `threads_scanned`, `new_comments`, `drafts_created`, `emails_sent`, `ai_calls`, `errors`, `quota_estimate` |
+| `audit_log` | `id`, `actor`, `action`, `entity`, `entity_id`, `metadata`, `created_at` |
+
+**Estados de comentario:** `new → drafted → published / rejected / resolved / failed / ignored`.
+
+**Reglas:**
+- `comment_id` único: nunca se procesa dos veces.
+- `drafts.comment_id` único.
+- `resolved` es permanente hasta reapertura manual.
+- `published` guarda el `published_comment_id` para idempotencia y undo.
+
+---
+
+## 7. Integraciones
+
+### 7.1 YouTube Data API v3
+
+- **Scope:** `https://www.googleapis.com/auth/youtube.force-ssl`.
+- **Descubrimiento:** `commentThreads.list` con `allThreadsRelatedToChannelId`, `part=snippet,replies`, `order=time`, paginado.
+- **Replies completas:** `comments.list?parentId=<id>&maxResults=100` paginado, para detectar participación del youtuber y respuestas anidadas.
+- **Publicar:** `comments.insert` con `parentId` y `textOriginal`.
+- **Deshacer:** `comments.delete` con el id publicado.
+- **Cuota:** list = 1 unidad/página; insert = 50; delete = 50. Techo diario ~190 respuestas.
+- **Detección de ya respondido:**
+  - YouTube: existe una reply del youtuber posterior al comentario.
+  - Servicio: estado `published` o `resolved` en DB.
+- **Watermark:** primera ejecución fija la marca en el comentario más reciente para no inundar de emails. `backfill` explícito para procesar historial.
+- **OAuth:** app External publicada como **no verificada** (sale de Testing y evita el refresh token de 7 días). Si Google exige verificación, plan B: reautorización semanal + alerta `invalid_grant`.
+- **Límite:** 100 refresh tokens por cuenta por client ID (irrelevante para uso personal).
+
+### 7.2 Gemini (free tier)
+
+- SDK `google-genai`; modelo Flash vigente con free tier, **nombre en configuración**.
+- Proyecto sin billing. `FREE_TIER_ONLY=true` obligatorio.
+- Topes: 50 llamadas/día, 5 por ciclo, `max_output_tokens` bajo, input truncado a 1500 caracteres.
+- Una llamada por comentario (excepto emoji-only, que es local).
+- Backoff ante `429`; sin reintentos que multipliquen costo.
+- Sin fallback a modelos pagos; sin embeddings salvo que sean gratuitos.
+- **Privacidad:** no se envían nombres ni IDs de autores, solo texto del comentario y contexto del video.
+
+### 7.3 Gmail SMTP
+
+- `smtp.gmail.com:587`, STARTTLS.
+- Requiere 2FA + **App Password** de 16 caracteres.
+- Remitente y destinatario: la misma cuenta.
+- Un email por comentario; HTML + texto plano.
+- Si hay muchos comentarios en un ciclo, se limita el envío y se encola el resto (configurable).
+
+### 7.4 Tailscale
+
+- **Serve** (privado): solo dispositivos de la tailnet acceden al panel.
+- URL estable `https://<hostname>.<tailnet>.ts.net`.
+- Instalar en VM, PC y celular.
+- Mantener el hostname fijo para que los links de emails sigan válidos tras una reprovisión.
+
+### 7.5 Oracle Cloud Always Free
+
+- Ampere A1: **2 OCPU / 12 GB** (corrección respecto a versiones previas).
+- 200 GB block + 20 GB object + 10 TB egress.
+- Puerto 25 bloqueado; Gmail usa 587 → sin problema.
+- Tarjeta solo para verificación; **nunca upgrade**.
+- **Reclaim de idle:** posible si el percentil 95 de CPU/red < 20% y (A1) memoria < 20% durante 7 días. Se acepta el riesgo con backups + runbook.
+
+---
+
+## 8. Aprendizaje de estilo
+
+El free tier no permite fine-tuning; el aprendizaje se hace por contexto.
+
+### 8.1 Bootstrap
+- Leer las respuestas históricas del youtuber (filtrando `authorChannelId`).
+- Guardar hasta `STYLE_BOOTSTRAP_MAX_EXAMPLES` (default 200) como `style_examples`.
+- Si no hay historial suficiente, cargar 10–20 ejemplos manuales.
+
+### 8.2 Perfil de estilo v1
+Una llamada a Gemini genera un JSON con:
+- idioma(s), tono, formalidad/cercanía, humor.
+- distribución de longitud (corto/medio/largo).
+- saludos, despedidas, muletillas, puntuación.
+- paleta de emojis y frecuencia.
+- qué hace y qué evita.
+- política frente a spam y emoji-only.
+- ejemplos representativos.
+
+### 8.3 Generación
+- Prompt = instrucciones fijas + perfil activo + 5–8 ejemplos similares (idioma/tema) + comentario delimitado como dato no confiable.
+- Salida JSON: `categoria`, `respuesta`, `idioma`, `longitud`, `confianza`.
+- **Sin sugerencia de "no responder"**: siempre se genera borrador; el humano decide.
+
+### 8.4 Feedback loop
+- Cada edición guarda `text_original` vs `text_edited` (diff).
+- Cada 10 ediciones o 7 días (lo que ocurra primero) se recalcula el perfil con una llamada a Gemini.
+- Perfil nuevo = nueva versión; se conserva la anterior y se puede revertir desde el panel.
+- Las respuestas editadas pasan a ser ejemplos de mayor peso.
+
+### 8.5 "Que no parezca IA"
+- Prohibiciones explícitas: "¡Gracias por tu comentario!", "Como IA…", "Espero que esto ayude", listas, cortesía excesiva, em-dashes (salvo que el estilo los use).
+- Imitar longitud, registro, saludos y emojis reales.
+- Post-proceso: quitar Markdown si el youtuber no lo usa, recortar, preservar emojis.
+- **Caveat:** no se puede garantizar al 100%; la aprobación humana es el filtro final.
+
+---
+
+## 9. Generación de respuestas por categoría
+
+| Categoría | Detección | Generación | IA |
+|---|---|---|---|
+| Normal | Texto con contenido | Respuesta fiel al estilo | Sí |
+| Pregunta | Signos/interrogación o clasificación del modelo | Respuesta útil y fiel al estilo | Sí |
+| Spam | Heurísticas locales (links, promesas, repetición, mayúsculas, keywords) + clasificación del modelo | Respuesta muy corta y genérica, adaptada al estilo | Sí |
+| Emoji-only | Solo emojis/espacios | Emoji de la paleta del estilo | No (local) |
+
+**Precedencia:** emoji-only > spam > pregunta > normal.
+
+**Emoji-only sin paleta:** usar `DEFAULT_EMOJI_REPLY` configurable; si está vacío, respuesta corta configurable.
+
+**Nota:** todos los comentarios nuevos de terceros generan email, incluidos spam y emoji-only.
+
+---
+
+## 10. Email y revisión
+
+### 10.1 Contenido del email
+- Autor, título del video, texto del comentario, link al comentario.
+- Borrador completo, categoría, idioma y confianza.
+- Botones:
+  - **✅ Publicar** (1 clic + deshacer 5 min)
+  - **✏️ Editar** (abre el panel)
+  - **🚫 No responder** (estado `resolved`)
+- Versión texto plano de respaldo.
+
+### 10.2 Links
+- Firmados con HMAC-SHA256: `draft_id | action | channel_id | exp | nonce`.
+- Un solo uso; expiración 72 h; hash guardado en DB.
+- Acciones mutantes por `POST`; el link del email puede publicar directo porque el panel es privado (Tailscale), con fallback a botón.
+- `Referrer-Policy: no-referrer` para no filtrar tokens.
+- Rate limiting y auditoría.
+
+### 10.3 Publicación y deshacer
+- `GET /p/{token}` publica de inmediato (o muestra botón si no hay JS).
+- Página de resultado: texto publicado, link a YouTube, **"Deshacer (05:00)"**.
+- Undo = `comments.delete` + estado `pending` + auditoría.
+- Si el token se reabre: muestra estado y undo mientras siga vigente.
+- Si falla la publicación: estado `failed`, error visible y alerta.
+
+### 10.4 Panel
+- Pendientes, historial, resueltos, runs, ajustes, perfil de estilo.
+- Editor con contador y vista previa.
+- Botón "Revisar ahora".
+- Auth: password admin (Argon2) + sesión + CSRF + rate limit.
+- Capa de red: Tailscale Serve.
+
+---
+
+## 11. Seguridad
+
+### 11.1 Modelo actual (un canal)
+- **No hay registro de usuarios.** No es inseguro por sí mismo: no existe frontera multi-tenant.
+- Riesgos reales: panel expuesto, links de acción, robo de tokens.
+- Controles:
+  - Tailscale Serve (sin exposición pública).
+  - Password admin + sesión HttpOnly/Secure/SameSite + CSRF + lockout.
+  - Links HMAC, un solo uso, expiración, binding a draft/canal/acción.
+  - Tokens OAuth cifrados con Fernet; clave en `.env` (600).
+  - Scope mínimo (`youtube.force-ssl`).
+  - Uvicorn en `127.0.0.1`; SSH solo con clave; systemd no-root.
+  - Auditoría de cada acción.
+  - Backups cifrados.
+
+### 11.2 Protección de la IA
+- **No existe endpoint que acepte prompts.** Solo `generar_respuesta(comentario, contexto, estilo)`.
+- Prompt fijo del servidor; el comentario se delimita como dato no confiable.
+- El modelo **no tiene tools** ni acceso a red/DB: una inyección solo puede producir un mal borrador, que el humano revisa.
+- Input truncado y sanitizado; salida validada contra esquema.
+- API key server-side, proyecto dedicado, rotación si se filtra.
+- Topes diarios y por ciclo; sin fallback pago.
+
+### 11.3 Expansión futura (multi-canal)
+Antes del canal #2 o de una segunda persona:
+- `users`, `channel_members (user_id, channel_id, role)`.
+- Login con Google + verificación de pertenencia.
+- Tokens OAuth por canal, cifrados con clave por tenant.
+- Checks de autorización en cada ruta y job.
+- Auditoría por tenant.
+
+**Dato clave:** un token OAuth de YouTube solo publica en el canal que lo autorizó. La separación multi-canal la da YouTube + los checks de membership.
+
+---
+
+## 12. Privacidad y cumplimiento
+
+- Datos de YouTube: retención/refresco ~30 días (validar términos vigentes en Fase 0).
+- Al vencer: borrar texto crudo o refrescar desde la API.
+- No enviar a Gemini nombres, IDs ni datos personales de autores.
+- Logs sin texto de comentarios ni tokens (solo IDs y metadatos).
+- `resolved` y `rejected` se conservan como estado mínimo (sin texto) para no reprocesar.
+- Backups cifrados y con retención limitada.
+
+---
+
+## 13. Costo cero
+
+| Servicio | Plan | Costo |
+|---|---|---|
+| Oracle Compute | Always Free (2 OCPU/12 GB) | $0 |
+| Oracle Object Storage | 20 GB | $0 |
+| Gemini API | Free tier, sin billing | $0 |
+| Gmail SMTP | Cuenta personal + App Password | $0 |
+| Tailscale | Plan personal | $0 |
+| SQLite | Local | $0 |
+| Healthchecks.io | Free | $0 |
+| Dominio | No se usa | $0 |
+
+**Reglas duras:**
+- Nunca activar billing en Google Cloud/Gemini.
+- Nunca upgradear Oracle a PAYG.
+- Nunca agregar APIs o servicios pagos.
+- `FREE_TIER_ONLY=true`; la app no arranca si está en false.
+- Kill switch (`KILL_SWITCH=true`) detiene scheduler y envíos.
+- Topes diarios de IA y de emails.
+
+---
+
+## 14. Operación
+
+### 14.1 Scheduler
+- APScheduler cada 30–60 min.
+- Lock para evitar solapamiento.
+- Catch-up al arrancar.
+- Botón "Revisar ahora".
+- CLI: `python -m app.cli check`, `backfill --days N`, `authorize`.
+
+### 14.2 Logs y alertas
+- Logs estructurados por ciclo + tabla `runs`.
+- Alerta por email si falla el ciclo, la publicación o el token OAuth.
+- Healthcheck externo: ping tras cada ciclo exitoso; alerta si no late.
+
+### 14.3 Backups
+- Cada 6–12 h: `app.db`, `.env` (cifrado), perfiles de estilo, config.
+- Destinos: Oracle Object Storage + PC/NAS por Tailscale.
+- Retención: 7 diarios + 4 semanales.
+- **Restore probado** antes de considerar el sistema "en producción".
+- Incluir clave Fernet y secreto HMAC; sin ellos los backups no sirven.
+
+### 14.4 Runbook de reclaim
+1. Detectar caída (healthcheck).
+2. Crear VM Always Free (misma home region, mismo hostname).
+3. Instalar dependencias y restaurar `app.db` + `.env`.
+4. Instalar Tailscale con el mismo hostname; limpiar nodo viejo.
+5. Levantar systemd; verificar `/health`.
+6. Si el token OAuth falló, correr `authorize`.
+7. Verificar links de emails pendientes.
+8. Documentar el incidente.
+
+**Objetivo:** recuperación < 1 h, costo $0.
+
+---
+
+## 15. Roadmap segmentado
+
+Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de aceptación, riesgos y demo. No se avanza sin checkpoint.
+
+### Fase 0 — Preparación
+- [ ] **0.1 Cuentas y credenciales**
+  - Entregable: checklist completo (Google Cloud, Gemini, Gmail, Oracle, Tailscale).
+  - Aceptación: todas las credenciales probadas en un script mínimo.
+- [x] **0.2 Esqueleto del proyecto**
+  - Entregable: repo, `pyproject.toml`, config, `/health`, tests base, `AGENTS.md`.
+  - Aceptación: `pytest` verde y `GET /health` responde.
+- [x] **0.3 Modelo de datos**
+  - Entregable: modelos SQLAlchemy + creación/migración de SQLite.
+  - Aceptación: tablas creadas, constraints e índices verificados.
+
+### Fase 1 — Lectura de YouTube
+- [x] **1.1 OAuth**
+  - Entregable: flujo OAuth, cifrado de tokens, CLI `authorize`.
+  - Aceptación: lista tus comentarios con el token guardado.
+- [x] **1.2 Cliente YouTube y árbol de threads**
+  - Entregable: listado paginado, replies completas, árbol con profundidad.
+  - Aceptación: fixtures reproducen top-level, replies y anidados.
+- [x] **1.3 Filtros, dedup y watermark**
+  - Entregable: exclusión de propios/respondidos/resueltos, dedup, baseline inicial.
+  - Aceptación: no duplica ni reprocesa; tests con fixtures.
+
+### Fase 2 — IA y estilo
+- [ ] **2.1 Wrapper Gemini**
+  - Entregable: cliente, guard free tier, topes, backoff 429, métricas.
+  - Aceptación: no arranca sin `FREE_TIER_ONLY=true`; respeta topes.
+- [ ] **2.2 Bootstrap de estilo**
+  - Entregable: extracción de respuestas históricas + perfil v1.
+  - Aceptación: perfil legible, editable y versionado.
+- [ ] **2.3 Generación**
+  - Entregable: prompt, esquema JSON, few-shot, categorías.
+  - Aceptación: borradores coherentes con el estilo en 10 casos de prueba.
+- [ ] **2.4 Feedback loop**
+  - Entregable: captura de diffs, job de actualización, versionado y revert.
+  - Aceptación: tras N ediciones, el perfil cambia y se puede revertir.
+- [ ] **2.5 Prompt injection**
+  - Entregable: delimitación, instrucciones defensivas, validación de esquema.
+  - Aceptación: comentarios maliciosos no alteran estructura ni comportamiento.
+
+### Fase 3 — Email y revisión
+- [ ] **3.1 Gmail SMTP**
+  - Entregable: mailer + plantillas HTML/texto + 1 email por comentario.
+  - Aceptación: llega a Gmail con botones correctos.
+- [ ] **3.2 Links y rutas de acción**
+  - Entregable: tokens HMAC, publicar/editar/rechazar/resolver/undo.
+  - Aceptación: links expiran, son de un solo uso y están auditados.
+- [ ] **3.3 Panel + auth**
+  - Entregable: panel, login admin, CSRF, rate limit.
+  - Aceptación: sin sesión no se accede; acciones protegidas.
+- [ ] **3.4 Tailscale Serve**
+  - Entregable: acceso privado desde PC y celular.
+  - Aceptación: link de email funciona desde el teléfono en la tailnet.
+
+### Fase 4 — Publicación
+- [ ] **4.1 `comments.insert`**
+  - Entregable: publicación, idempotencia, manejo de errores.
+  - Aceptación: responde correctamente; no duplica.
+- [ ] **4.2 Estados, auditoría y undo**
+  - Entregable: transiciones, `comments.delete`, auditoría, reintentos limitados.
+  - Aceptación: undo en < 5 min revierte y audita.
+- [ ] **4.3 E2E y abuso**
+  - Entregable: prueba completa + casos de token inválido, doble clic, spam.
+  - Aceptación: ciclo completo sin efectos colaterales.
+
+### Fase 5 — Operación
+- [ ] **5.1 Scheduler y catch-up**
+  - Entregable: APScheduler, lock, catch-up, botón manual.
+  - Aceptación: corre solo y no se solapa.
+- [ ] **5.2 systemd, logs y backups**
+  - Entregable: servicio, logs, alertas, backups a dos destinos.
+  - Aceptación: sobrevive reinicios y se restaura en prueba.
+- [ ] **5.3 Guard de costo y retención**
+  - Entregable: kill switch, topes, limpieza/refresco 30 días.
+  - Aceptación: simulación de exceso detiene llamadas; limpieza funciona.
+- [ ] **5.4 Runbook y cierre**
+  - Entregable: documentación operativa, restore probado, revisión final.
+  - Aceptación: otra persona podría operarlo siguiendo el runbook.
+
+---
+
+## 16. Criterios de aceptación globales
+
+- Ninguna publicación sin acción humana.
+- Ningún gasto: sin billing, sin upgrade, sin APIs pagas.
+- Cero duplicados de respuesta.
+- Detección correcta de ya respondidos (YouTube y servicio).
+- `resolved` no vuelve a aparecer.
+- Estilo reconocible en los borradores (evaluación humana).
+- Links seguros, de un solo uso y con expiración.
+- Backups restaurables.
+- Recuperación < 1 h ante reclaim.
+- Logs y auditoría completos.
+
+---
+
+## 17. Riesgos y mitigaciones
+
+| Riesgo | Impacto | Mitigación |
+|---|---|---|
+| Reclaim de Oracle | Corte y pérdida de datos | Backups 2 destinos + runbook + healthcheck |
+| Refresh token OAuth | Sin publicación | App publicada no verificada; plan B reauth semanal |
+| Cuota de YouTube | Sin respuestas | Presupuesto; ~190/día; alertas |
+| Gemini 429 / cuota | Sin borradores | Topes, backoff, cola; reintento al día siguiente |
+| Prompt injection | Borrador malo | Delimitación, sin tools, aprobación humana |
+| Duplicados | Mala experiencia | `comment_id` único + chequeo de replies |
+| Link de email actuado por escáner | Publicación accidental | Tailscale privado + token + undo |
+| Gmail App Password | Sin emails | 2FA + verificación en Fase 0 |
+| Estilo pobre al inicio | Respuestas genéricas | Bootstrap + ediciones + perfil versionado |
+| Fuga de secretos | Abuso | `.env` 600, cifrado, rotación, logs redactados |
+
+---
+
+## 18. Supuestos
+
+- El canal recibe 1–2 comentarios/día; margen de diseño hasta 50/día.
+- El youtuber tiene respuestas históricas suficientes; si no, se cargan ejemplos.
+- Se puede publicar la app OAuth como no verificada; si no, plan B.
+- Hay capacidad ARM disponible en Oracle (o se reintenta).
+- Tailscale está instalado en PC y celular.
+- Gmail tiene 2FA activo.
+- No se necesita multi-canal en el corto plazo.
+- El contenido de los comentarios es público y no sensible.
+
+---
+
+## 19. Checklist de credenciales (Fase 0.1)
+
+- [x] Cuenta Google con 2FA y acceso de dueño al canal.
+- [x] Proyecto en Google Cloud.
+- [x] YouTube Data API v3 habilitada.
+- [x] OAuth consent screen External (app en **Testing** → plan B: reauth semanal).
+- [x] OAuth client tipo Web con redirect `http://localhost:8000/auth/callback` (y el de Tailscale si aplica).
+- [x] Client ID + Client Secret.
+- [x] API key de Gemini (AI Studio, sin billing) — probada con `gemini-3.5-flash`.
+- [x] Gmail App Password (16 caracteres) — probada con login SMTP.
+- [ ] Cuenta Oracle Cloud + VM Always Free + clave SSH + bucket Object Storage → **pendiente**.
+- [ ] Cuenta Tailscale + instalación en VM, PC y celular → PC y celular listos; VM en Fase 5.
+- [x] Secretos generados: `FERNET_KEY`, `HMAC_SECRET`, `ADMIN_PASSWORD_HASH`, `SESSION_SECRET` (`.env` 600; el hash Argon2 se genera en Fase 3.3).
+
+---
+
+## 20. Registro de decisiones
+
+| Fecha | Decisión |
+|---|---|
+| 2026-12-10 | Stack Python + FastAPI |
+| 2026-12-10 | Gemini free tier, sin billing |
+| 2026-12-10 | Gmail SMTP |
+| 2026-12-10 | Email + panel; 1 email por comentario |
+| 2026-12-10 | Oracle Always Free en lugar de local |
+| 2026-12-10 | Tailscale Serve (privado, gratis) |
+| 2026-12-10 | Admin único + red; sin registro de usuarios |
+| 2026-12-10 | Estilo desde historial + auto-versionado |
+| 2026-12-10 | Publicar 1 clic + deshacer 5 min |
+| 2026-12-10 | Top-level + respuestas dirigidas al youtuber |
+| 2026-12-10 | Todos los comentarios generan email; spam con IA corta; emoji-only local |
+| 2026-12-10 | Sin sugerencia de "no responder"; el humano decide |
+| 2026-12-10 | Aceptar reclaim + backups en dos destinos + runbook |
+| 2026-12-10 | Crear `PLAN.md` + `AGENTS.md`; skills por fase |
+| 2026-12-11 | Alembic con `render_as_batch` para migraciones SQLite + test de paridad modelo↔migración |
+| 2026-12-11 | Repo Git local; commits/push solo con aprobación |
+| 2026-12-11 | Timestamps naive UTC centralizados en `app/clock.py` |
+| 2026-12-11 | FK hacia claves naturales (`comment_id`, `video_id`, `channel_id`) en vez de ids internos |
+| 2026-12-12 | `YouTubeClient` con servicio inyectado (tests con fixtures JSON, cero red); replies completas vía `comments.list` porque `snippet.replies` viene parcial |
+| 2026-12-12 | Alcance de replies resuelto: entre terceros → `ignored` (prevalece §3 Alcance sobre invariante 9); baseline guarda el historial completo como `ignored` |
+| 2026-12-12 | Watermark una sola vez (baseline al más reciente) y nunca avanza; el dedup por `comment_id` evita reprocesar; una fila `new` baja a `ignored` si el youtuber responde a mano después |
+| 2026-12-15 | `GEMINI_MODEL` → `gemini-3.5-flash` (`gemini-2.0-flash` ya no está disponible para usuarios nuevos); verificación manual de credenciales en `scripts/check_credentials.py` (1 llamada Gemini + login SMTP, sin envíos) |
+| 2026-12-17 | Flujo OAuth con `google-auth-oauthlib` + PKCE y `prompt=consent` (plan B: reauth semanal); servidor de callback propio porque `run_local_server` no permite el path `/auth/callback` registrado |
+| 2026-12-17 | `redirect_uri` → `http://127.0.0.1:8000/auth/callback`: Windows resuelve `localhost` → `::1` y el callback solo escucha IPv4 (`127.0.0.1`); forwarding WSL2 verificado con `curl.exe` y Chrome headless de Windows |
+
+---
+
+## 21. Próximo paso
+
+1. Revisar este plan y `AGENTS.md`.
+2. Comenzar **Fase 0.1** (credenciales) y **0.2** (esqueleto).
+3. Antes de cada paso: releer requisitos, acordar criterio de aceptación y riesgos.
+4. Al cerrar cada paso: tests, demo, actualizar checkbox y registro de decisiones.
+
+**No se escribe código de negocio hasta cerrar la Fase 0.**

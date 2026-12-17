@@ -1,0 +1,26 @@
+{
+  "kind": "youtube#commentListResponse",
+  "etag": "fixture-replies-a-page-1",
+  "nextPageToken": "1",
+  "pageInfo": {"totalResults": 2, "resultsPerPage": 100},
+  "items": [
+    {
+      "kind": "youtube#comment",
+      "etag": "fixture-reply-a1",
+      "id": "rA1",
+      "snippet": {
+        "authorChannelId": {"value": "UC_FAN_2"},
+        "authorDisplayName": "Fan Two",
+        "textDisplay": "First <i>reply</i>",
+        "textOriginal": "First reply",
+        "parentId": "thr_A",
+        "canRate": true,
+        "viewerRating": "none",
+        "likeCount": 1,
+        "moderationStatus": "published",
+        "publishedAt": "2026-12-10T12:05:00.000Z",
+        "videoId": "vid_001"
+      }
+    }
+  ]
+}
