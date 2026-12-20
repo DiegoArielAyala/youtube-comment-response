@@ -38,7 +38,7 @@ def credentials(
         token_uri="https://oauth2.googleapis.com/token",
         client_id=CLIENT_ID,
         client_secret=CLIENT_SECRET,
-        scopes=[oauth.YOUTUBE_SCOPE],
+        scopes=[oauth.YOUTUBE_FORCE_SSL_SCOPE],
         expiry=expiry,
     )
 
@@ -64,7 +64,7 @@ def channel_row(session: Session) -> Channel:
 # --- flow ---------------------------------------------------------------
 
 
-def test_build_flow_uses_registered_redirect_and_minimal_scope() -> None:
+def test_build_flow_uses_registered_redirect_and_full_scope() -> None:
     flow = oauth.build_flow(CLIENT_ID, CLIENT_SECRET, REDIRECT_URI)
 
     url, state = oauth.start_authorization(flow)
@@ -72,7 +72,8 @@ def test_build_flow_uses_registered_redirect_and_minimal_scope() -> None:
 
     assert params["redirect_uri"] == [REDIRECT_URI]
     assert params["client_id"] == [CLIENT_ID]
-    assert params["scope"] == [oauth.YOUTUBE_SCOPE]
+    # full permissions (read + reply), but only against the dev channel (plan §11.4)
+    assert params["scope"] == [oauth.YOUTUBE_FORCE_SSL_SCOPE]
     assert params["access_type"] == ["offline"]  # refresh token (plan B: weekly reauth)
     assert params["prompt"] == ["consent"]  # Google withholds refresh tokens otherwise
     assert params["response_type"] == ["code"]
@@ -230,7 +231,7 @@ def test_load_credentials_returns_decrypted_valid_tokens(db_session: Session) ->
     assert loaded.token == "ya29.access-secret"
     assert loaded.refresh_token == "refresh-secret"
     assert loaded.client_id == CLIENT_ID
-    assert loaded.scopes == [oauth.YOUTUBE_SCOPE]
+    assert loaded.scopes == [oauth.YOUTUBE_FORCE_SSL_SCOPE]
     assert refreshed == []  # still valid: no refresh call, no extra quota
 
 

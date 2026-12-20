@@ -5,6 +5,7 @@ Usage:
 
 What it does:
 - Validates the local secrets in .env (format only, values are never printed).
+- Reads one comment thread from YouTube with the API key (read-only, 1 quota unit).
 - Calls Gemini once with a 1-word prompt (free tier, $0).
 - Logs into Gmail over STARTTLS and quits without sending any email.
 
@@ -21,6 +22,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -64,6 +66,11 @@ def check_local(settings: Settings) -> list[Result]:
         "YOUTUBE_CHANNEL_ID",
         settings.youtube_channel_id.startswith("UC") and len(settings.youtube_channel_id) == 24,
         "looks like UC… id" if settings.youtube_channel_id else "missing",
+    )
+    add(
+        "YOUTUBE_API_KEY",
+        bool(settings.youtube_api_key),
+        "set" if settings.youtube_api_key else "missing",
     )
     add("EMAIL_TO", "@" in settings.email_to, "set" if settings.email_to else "missing")
     add(
@@ -140,6 +147,35 @@ def _list_gemini_models(api_key: str) -> list[str]:
     return [n for n in names if "generateContent" in str(n) and "flash" in n]
 
 
+def check_youtube(settings: Settings) -> list[Result]:
+    """One read-only commentThreads.list call (1 quota unit, no OAuth, $0)."""
+    params = urlencode(
+        {
+            "part": "id",
+            "allThreadsRelatedToChannelId": settings.youtube_channel_id,
+            "maxResults": "1",
+            "key": settings.youtube_api_key,
+        }
+    )
+    url = f"https://youtube.googleapis.com/youtube/v3/commentThreads?{params}"
+    try:
+        with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as response:
+            status, data = response.status, json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        status, data = exc.code, json.loads(exc.read().decode() or "{}")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        return [Result("YouTube API key", False, f"network error: {exc}")]
+
+    if status == 200:
+        count = len(data.get("items", []))
+        return [Result("YouTube API key", True, f"read {count} comment thread(s)")]
+
+    errors = data.get("error", {}).get("errors") or [{}]
+    reason = str(errors[0].get("reason", ""))
+    message = str(data.get("error", {}).get("message", ""))[:120]
+    return [Result("YouTube API key", False, f"HTTP {status}: {reason or message}")]
+
+
 def check_gmail(settings: Settings) -> list[Result]:
     """STARTTLS + LOGIN + QUIT. No message is composed or sent."""
     try:
@@ -159,7 +195,11 @@ def main() -> int:
     settings = get_settings()
     results = check_local(settings)
 
-    network_checks = [lambda: check_gemini(settings), lambda: check_gmail(settings)]
+    network_checks = [
+        lambda: check_youtube(settings),
+        lambda: check_gemini(settings),
+        lambda: check_gmail(settings),
+    ]
     if all(r.ok for r in results):
         for run in network_checks:
             results.extend(run())

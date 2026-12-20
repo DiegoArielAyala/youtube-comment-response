@@ -28,8 +28,15 @@ from sqlalchemy.orm import Session
 
 from app.models import Channel
 
-YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
-SCOPES = [YOUTUBE_SCOPE]
+# Full YouTube permissions (read + reply) — but the token is authorized
+# against the DEVELOPMENT channel only until the production switch at the end
+# of the project: swap YOUTUBE_CHANNEL_ID, re-run `authorize` with the real
+# account and get a user checkpoint (plan §11.4). Reads still go through the
+# API key (app/youtube.build_service), so an expired token only pauses
+# publishing, and app/youtube_guard.py blocks every mutation outside the
+# allow-list.
+YOUTUBE_FORCE_SSL_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
+SCOPES = [YOUTUBE_FORCE_SSL_SCOPE]
 
 AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 TOKEN_URI = "https://oauth2.googleapis.com/token"

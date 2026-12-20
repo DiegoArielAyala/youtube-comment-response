@@ -55,6 +55,7 @@ THREAD_PAGE = {
 def make_settings(**overrides: Any) -> Settings:
     values = {
         "youtube_channel_id": CHANNEL_ID,
+        "youtube_api_key": "AIza-test-key",
         "google_client_id": "cid.apps.googleusercontent.com",
         "google_client_secret": "csec",
         "google_oauth_redirect_uri": "http://localhost:8000/auth/callback",
@@ -107,12 +108,12 @@ def test_authorize_saves_the_tokens_and_lists_recent_comments(
 ) -> None:
     service = FakeYouTubeService(thread_pages=[THREAD_PAGE], replies_pages={})
     opened: list[str] = []
-    used: list[Credentials] = []
+    used: list[Settings] = []
 
     monkeypatch.setattr(cli, "build_flow", lambda settings: fake_flow)
     monkeypatch.setattr(cli, "open_browser", opened.append)
     monkeypatch.setattr(cli, "wait_for_code", fake_wait_code)
-    monkeypatch.setattr(cli, "build_service", lambda creds: used.append(creds) or service)
+    monkeypatch.setattr(cli, "build_service", lambda settings: used.append(settings) or service)
 
     exit_code = cli.cmd_authorize(limit=5, session=db_session, settings=make_settings())
 
@@ -123,8 +124,9 @@ def test_authorize_saves_the_tokens_and_lists_recent_comments(
     assert "Fan Uno" in out and "gran video" in out
     assert "Fan Dos" in out and "otro comentario" in out
 
-    # the service authenticated with the tokens read back from the database
-    assert used and used[0].refresh_token == "refresh-cli-secret"
+    # the read service is built from the API-key settings (plan §11.4):
+    # no OAuth credential reaches the service, so it cannot write
+    assert used and used[0].youtube_api_key == "AIza-test-key"
 
     row = db_session.scalar(select(Channel).where(Channel.channel_id == CHANNEL_ID))
     assert row is not None
@@ -142,7 +144,7 @@ def test_authorize_never_prints_a_token(
     monkeypatch.setattr(cli, "build_flow", lambda settings: fake_flow)
     monkeypatch.setattr(cli, "open_browser", lambda url: None)
     monkeypatch.setattr(cli, "wait_for_code", fake_wait_code)
-    monkeypatch.setattr(cli, "build_service", lambda creds: service)
+    monkeypatch.setattr(cli, "build_service", lambda settings: service)
 
     cli.cmd_authorize(limit=5, session=db_session, settings=make_settings())
     out = capsys.readouterr().out
@@ -166,6 +168,23 @@ def test_authorize_without_a_channel_id_fails_before_starting_the_flow(
     err = capsys.readouterr().err
     assert exit_code == 1
     assert "YOUTUBE_CHANNEL_ID" in err
+
+
+def test_authorize_without_an_api_key_fails_before_starting_the_flow(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    def explode(settings: Settings) -> Any:
+        raise AssertionError("flow must not be built without an API key")
+
+    monkeypatch.setattr(cli, "build_flow", explode)
+
+    exit_code = cli.cmd_authorize(
+        limit=5, session=db_session, settings=make_settings(youtube_api_key="")
+    )
+
+    err = capsys.readouterr().err
+    assert exit_code == 1
+    assert "YOUTUBE_API_KEY" in err
 
 
 def test_authorize_reports_a_denied_consent(

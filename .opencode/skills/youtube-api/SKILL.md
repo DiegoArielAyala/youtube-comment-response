@@ -10,7 +10,18 @@ cuota, árbol de replies y detección de "ya respondido".
 - **Nunca llamar la API real desde tests.** `YouTubeClient` recibe el `service`
   inyectado; los tests usan `tests/fakes/youtube.py` + fixtures JSON en
   `tests/fixtures/youtube/`.
-- Scope OAuth: solo `youtube.force-ssl`.
+- Lectura: API key (`YOUTUBE_API_KEY`) vía `app.youtube.build_service` — no
+  puede escribir y no usa OAuth. Token OAuth `force-ssl` (leer y responder)
+  autorizado **solo contra el canal de desarrollo** hasta la Fase final; el
+  cambio de cuenta es `YOUTUBE_CHANNEL_ID` + re-auth + checkpoint
+  (PLAN §7.1, §11.4). `youtube.readonly` NO sirve para leer comentarios
+  (403 `insufficientPermissions`).
+- **Guard obligatorio:** todo `service` pasa por `app/youtube_guard.py`
+  (allowlist). Solo `commentThreads.list` y `comments.list`; `videos.*`,
+  `channels.*`, `commentThreads.modify`, `comments.delete`, etc. lanzan
+  `YouTubeGuardError`. La Fase 4 solo puede agregar `comments.insert` y
+  `comments.delete` (undo propio, confirmado por el dueño), con checkpoint.
+  Tests: `tests/test_youtube_guard.py`.
 - Un solo canal: `channel_id` desde config (`YOUTUBE_CHANNEL_ID`).
 - Cuota: `commentThreads.list` y `comments.list` = 1 unidad por página;
   `comments.insert`/`comments.delete` = 50. Presupuesto ~190 respuestas/día (PLAN §7.1).

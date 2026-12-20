@@ -31,7 +31,7 @@ https://console.cloud.google.com/apis/library/youtube.googleapis.com
 - User type: External.
 - App name: YouTube Comment Responder.
 - Support email y developer contact: tu email.
-- Scopes: agregá solo https://www.googleapis.com/auth/youtube.force-ssl.
+- Scopes: agregá https://www.googleapis.com/auth/youtube.force-ssl (permisos completos; se usa contra el canal de desarrollo — PLAN §11.4, nota del 2026-12-20).
 - Test users: agregá tu cuenta de Google.
 5. Creá el OAuth Client ID:
 - Tipo: Web application.
@@ -116,3 +116,23 @@ No los pegues acá. En 0.2 creamos .env con chmod 600.
 - ☑ Tailscale en PC y celular (MagicDNS/HTTPS a verificar en la VM).
 - ☑ FERNET_KEY, HMAC_SECRET, SESSION_SECRET y ADMIN_PASSWORD guardados (`.env` 600).
 - ☑ `YOUTUBE_CHANNEL_ID` y `EMAIL_TO` cargados en `.env`.
+
+## Nota (2026-12-17) — scope de solo lectura
+
+El scope vigente de la app pasó a `youtube.readonly` (Fases 0–3; PLAN §11.4). Pasos manuales pendientes en Google Cloud → OAuth consent screen:
+1. Agregar el scope `https://www.googleapis.com/auth/youtube.readonly`.
+2. Quitar `https://www.googleapis.com/auth/youtube.force-ssl` (se re-agrega en la Fase 4).
+3. Correr de nuevo `python -m app.cli authorize` para que el token almacenado quede de solo lectura (el actual todavía tiene `force-ssl`).
+
+## Nota (2026-12-20) — cuenta de desarrollo (reemplaza a las dos anteriores)
+
+Se usa una **segunda cuenta de YouTube** para desarrollar y testear; el canal real se conecta recién al final del proyecto (PLAN §11.4). La app pide ahora `youtube.force-ssl` (leer y responder) y las lecturas siguen por API key. Pasos manuales:
+1. Google Cloud → OAuth consent screen → Scopes: dejar `https://www.googleapis.com/auth/youtube.force-ssl` (puede quitar `youtube.readonly`, ya no hace falta).
+2. OAuth consent screen → Test users: **agregar el email de la cuenta de desarrollo** (si no está, el flujo de authorize falla).
+3. Conseguir el channel id (`UC…`) del canal dev: YouTube → tu canal → Configuración o `https://www.youtube.com/channel/<UC…>`; ponerlo en `.env` → `YOUTUBE_CHANNEL_ID` (reemplaza al del canal real).
+4. Crear la API key si todavía no existe (pendiente desde 2026-12-18): Credentials → API key → restringir a YouTube Data API v3 → `YOUTUBE_API_KEY` en `.env`.
+5. DB: la del canal real quedó respaldada como `data/app.db.bak-canal-real`; ya se creó una `data/app.db` nueva y limpia (12 tablas, 0 canales).
+6. Correr `uv run python -m app.cli authorize` **con la cuenta de desarrollo** (guarda el token `force-ssl` del canal dev).
+7. Verificar con `uv run python scripts/check_credentials.py` (lectura real + Gemini + SMTP).
+
+**Al terminar el proyecto:** procedimiento "Cambio a la cuenta de producción" en PLAN §11.4 (backup → `YOUTUBE_CHANNEL_ID` real → authorize con la cuenta real → checkpoint).

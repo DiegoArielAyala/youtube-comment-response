@@ -22,6 +22,15 @@ Earlier phases: **0.2 skeleton**, **0.3 data model** (11 tables + Alembic) and
 credentials verified with `scripts/check_credentials.py`.
 **Still pending: the Oracle Cloud account (0.1).**
 
+**2026-12-18:** comments are read with a read-only API key — `youtube.readonly`
+cannot read them (403 `insufficientPermissions`) — and OAuth is kept for
+publishing.
+
+**2026-12-20:** all development and testing runs against a **second YouTube
+channel** (the token carries `force-ssl` but is authorized only against the dev
+channel); the real channel is connected at the end of the project via a
+`YOUTUBE_CHANNEL_ID` swap + re-authorization + user checkpoint (plan §11.4).
+
 Next: **Phase 2.1 — Gemini wrapper** (free-tier guard, daily/per-run caps,
 429 backoff).
 
@@ -48,7 +57,8 @@ Fill `.env` with your credentials. Never commit it.
 uv run python scripts/check_credentials.py
 ```
 
-Validates the secrets in `.env` (format only, values are never printed), makes one
+Validates the secrets in `.env` (format only, values are never printed), reads
+one comment thread with the YouTube API key (read-only, 1 quota unit), makes one
 minimal free-tier Gemini call, and logs into Gmail over STARTTLS without sending
 any email. Manual script: it does not run under `pytest`.
 
@@ -88,3 +98,11 @@ uv run ruff check .
 - Never publish a comment without human approval.
 - Keep `FREE_TIER_ONLY=true`.
 - Secrets live only in `.env` (mode 600) and backups.
+- Reads go through a read-only API key (`YOUTUBE_API_KEY`) — a key cannot write
+  by design — and the OAuth token (`force-ssl`, read + reply) is authorized
+  only against the **development channel** until the production switch
+  (plan §11.4). Every service instance also passes through the allow-list
+  guard (`app/youtube_guard.py`): the app can never edit/delete videos, the
+  channel, or third-party comments. The only deletion ever possible is the
+  5-minute undo of a comment this service published, confirmed by the channel
+  owner.

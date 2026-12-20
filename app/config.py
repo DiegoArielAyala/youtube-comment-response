@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     free_tier_only: bool = Field(default=True)
 
     youtube_channel_id: str = ""
+    youtube_api_key: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
     google_oauth_redirect_uri: str = "http://localhost:8000/auth/callback"

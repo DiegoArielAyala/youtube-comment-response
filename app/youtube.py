@@ -2,12 +2,38 @@
 
 The googleapiclient ``service`` object is injected so tests run against fixtures
 without network access (project invariant: never call real APIs from tests).
+
+Every injected service is wrapped in the allow-list guard
+(``app/youtube_guard.py``, plan §11.4): this client can only read comment
+threads — never edit or delete videos, the channel, or third-party comments.
+
+Reads are built with an API key (``build_service``): a key cannot write to the
+channel by design, so Phases 0–3 hold no write-capable credential at all.
 """
 
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+
+from googleapiclient.discovery import build
+
+from app.config import Settings
+from app.youtube_guard import guard_service
+
+
+def build_service(settings: Settings) -> Any:
+    """Build the read-only YouTube service (API key) wrapped in the guard (plan §11.4).
+
+    Google accepts an API key for public ``commentThreads.list`` /
+    ``comments.list`` requests, and a key can never write. Phase 4 adds a
+    separate OAuth (force-ssl) service for publish/undo.
+    """
+    if not settings.youtube_api_key:
+        raise ValueError("YOUTUBE_API_KEY is missing from .env")
+    return guard_service(
+        build("youtube", "v3", developerKey=settings.youtube_api_key, cache_discovery=False)
+    )
 
 
 @dataclass(frozen=True)
@@ -31,7 +57,7 @@ class YouTubeClient:
     def __init__(self, service: Any, channel_id: str, page_size: int = 100) -> None:
         if not channel_id:
             raise ValueError("channel_id is required")
-        self._service = service
+        self._service = guard_service(service)
         self._channel_id = channel_id
         self._page_size = page_size
 

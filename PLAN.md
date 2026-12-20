@@ -154,7 +154,8 @@ Todas las tablas llevan `channel_id` para facilitar una futura expansión.
 
 ### 7.1 YouTube Data API v3
 
-- **Scope:** `https://www.googleapis.com/auth/youtube.force-ssl`.
+- **Lectura:** API key de Google Cloud restringida a YouTube Data API v3 (`YOUTUBE_API_KEY`). Google acepta API key para `commentThreads.list` y `comments.list` públicos **sin OAuth**; una API key **no puede escribir** y las lecturas siguen funcionando aunque el token OAuth venza.
+- **OAuth:** `youtube.force-ssl` — scope con todos los permisos (leer y responder): es el único que aceptan `commentThreads.list`/`comments.list` cuando se piden con OAuth (con `youtube.readonly` da 403 `insufficientPermissions`) y el único que permite `comments.insert`/`comments.delete`. **Se autoriza contra el canal de desarrollo** hasta el final del proyecto (§11.4): el cambio a la cuenta real es `YOUTUBE_CHANNEL_ID` + re-autorización + checkpoint del usuario. El guard de código (§11.4) sigue bloqueando todo lo que no sea leer, insertar tras aprobación humana o undo.
 - **Descubrimiento:** `commentThreads.list` con `allThreadsRelatedToChannelId`, `part=snippet,replies`, `order=time`, paginado.
 - **Replies completas:** `comments.list?parentId=<id>&maxResults=100` paginado, para detectar participación del youtuber y respuestas anidadas.
 - **Publicar:** `comments.insert` con `parentId` y `textOriginal`.
@@ -301,7 +302,7 @@ Una llamada a Gemini genera un JSON con:
   - Password admin + sesión HttpOnly/Secure/SameSite + CSRF + lockout.
   - Links HMAC, un solo uso, expiración, binding a draft/canal/acción.
   - Tokens OAuth cifrados con Fernet; clave en `.env` (600).
-  - Scope mínimo (`youtube.force-ssl`).
+  - Aislamiento por cuenta: desarrollo y testing contra un canal de descarte; token `force-ssl` (leer y responder) solo contra ese canal hasta la Fase final (§11.4). Lecturas por API key + guard de allowlist.
   - Uvicorn en `127.0.0.1`; SSH solo con clave; systemd no-root.
   - Auditoría de cada acción.
   - Backups cifrados.
@@ -323,6 +324,35 @@ Antes del canal #2 o de una segunda persona:
 - Auditoría por tenant.
 
 **Dato clave:** un token OAuth de YouTube solo publica en el canal que lo autorizó. La separación multi-canal la da YouTube + los checks de membership.
+
+### 11.4 Canal de solo lectura: prohibiciones de escritura
+
+**Regla:** ni el agente de desarrollo ni la aplicación (durante el desarrollo o ya desplegada) pueden editar, eliminar ni degradar nada del canal de YouTube fuera de las dos únicas excepciones de la Fase 4.
+
+**Prohibido siempre:**
+- Editar, eliminar o subir videos, playlists, miniaturas, subtítulos o cualquier recurso del canal (`videos.*`, `playlistItems.*`, `captions.*`, `thumbnails.*`, `channels.*`, `search`, etc.).
+- Moderar, ocultar, marcar como spam, editar o eliminar comentarios de terceros (`commentThreads.modify`, `comments.moderate`, `comments.setModerationStatus`, `comments.update`, y `comments.delete` sobre cualquier comentario no publicado por este servicio).
+- Cualquier otro endpoint de la YouTube Data API no listado abajo.
+
+**Únicas escrituras permitidas (solo desde la Fase 4, nunca antes):**
+- `comments.insert`: publicar un borrador tras aprobación humana explícita (invariante 1).
+- `comments.delete`: únicamente como **undo de 5 minutos** de un comentario **publicado por este servicio**, accionado por el dueño del canal mediante el link firmado — el click del dueño **es** la confirmación. No existe borrado posterior, ni masivo, ni de comentarios ajenos, en ningún caso.
+
+**Mecanismos (defensa en profundidad, todos obligatorios):**
+1. **Cuenta de desarrollo:** todo el desarrollo y testing corre contra un **canal de descarte** (`YOUTUBE_CHANNEL_ID` = canal dev, decisión 2026-12-20). El canal real no se conecta hasta que el servicio esté terminado; el cambio se hace con el procedimiento de abajo. El peor caso posible de un error o de un token filtrado es el canal dev.
+2. **Credencial de lectura sin poder de escritura:** las lecturas usan una API key restringida a YouTube Data API v3 — por diseño de Google no puede escribir — y las lecturas siguen aunque el token OAuth venza (§7.1).
+3. **Guard de allowlist:** `app/youtube_guard.py` envuelve el service de `googleapiclient`; todo recurso o método fuera de la lista lanza `YouTubeGuardError`. `YouTubeClient` y `build_service` siempre pasan por él.
+4. **Tests que fijan la lista:** `tests/test_youtube_guard.py` verifica que recursos bloqueados (`videos`, `channels`, …) y métodos bloqueados (`comments.delete`, `commentThreads.modify`, …) fallan, y que el allowlist sigue siendo de solo lectura.
+5. **Checkpoint por extensión:** la Fase 4 solo puede agregar `comments.insert` y `comments.delete` al allowlist, con aprobación del usuario (§15 Fase 4).
+6. **Desarrollo:** prohibido escribir o ejecutar scripts que muten el canal (`AGENTS.md` §15); toda prueba con la API real es de solo lectura salvo las acciones aprobadas de la Fase 4.
+
+**Cambio a la cuenta de producción (al final del desarrollo):**
+1. Backup de `data/app.db` y `.env`.
+2. Poner el `YOUTUBE_CHANNEL_ID` real en `.env`.
+3. Consent screen: verificar que el email de la cuenta real esté en *Test users*.
+4. Correr `python -m app.cli authorize` con la cuenta real (token nuevo para el canal real).
+5. DB nueva o restaurada según corresponda + `python scripts/check_credentials.py`.
+6. **Checkpoint del usuario** antes de dejar de usar el canal dev.
 
 ---
 
@@ -454,11 +484,13 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 
 ### Fase 4 — Publicación
 - [ ] **4.1 `comments.insert`**
+  - Requisitos previos: `SCOPES` ya es `youtube.force-ssl` (autorizado contra el canal dev, §11.4); verificar que `authorize` corrió con la cuenta dev y agregar `comments.insert` al allowlist de `app/youtube_guard.py` (checkpoint aprobado).
   - Entregable: publicación, idempotencia, manejo de errores.
   - Aceptación: responde correctamente; no duplica.
 - [ ] **4.2 Estados, auditoría y undo**
+  - `comments.delete` se agrega al allowlist SOLO para el undo de 5 min de un comentario propio, confirmado por el dueño; ningún otro borrado es posible (PLAN §11.4).
   - Entregable: transiciones, `comments.delete`, auditoría, reintentos limitados.
-  - Aceptación: undo en < 5 min revierte y audita.
+  - Aceptación: undo en < 5 min revierte y audita; `tests/test_youtube_guard.py` actualizado y en verde.
 - [ ] **4.3 E2E y abuso**
   - Entregable: prueba completa + casos de token inválido, doble clic, spam.
   - Aceptación: ciclo completo sin efectos colaterales.
@@ -482,6 +514,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 ## 16. Criterios de aceptación globales
 
 - Ninguna publicación sin acción humana.
+- Cero escrituras en YouTube fuera de `comments.insert` (aprobación humana) y del undo de comentarios propios; el guard lo hace estructural y sus tests lo fijan.
 - Ningún gasto: sin billing, sin upgrade, sin APIs pagas.
 - Cero duplicados de respuesta.
 - Detección correcta de ya respondidos (YouTube y servicio).
@@ -533,6 +566,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - [x] OAuth client tipo Web con redirect `http://localhost:8000/auth/callback` (y el de Tailscale si aplica).
 - [x] Client ID + Client Secret.
 - [x] API key de Gemini (AI Studio, sin billing) — probada con `gemini-3.5-flash`.
+- [ ] API key de YouTube Data API v3 (restringida a esa API) para lecturas sin OAuth → **pendiente de crear**.
 - [x] Gmail App Password (16 caracteres) — probada con login SMTP.
 - [ ] Cuenta Oracle Cloud + VM Always Free + clave SSH + bucket Object Storage → **pendiente**.
 - [ ] Cuenta Tailscale + instalación en VM, PC y celular → PC y celular listos; VM en Fase 5.
@@ -568,6 +602,10 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-15 | `GEMINI_MODEL` → `gemini-3.5-flash` (`gemini-2.0-flash` ya no está disponible para usuarios nuevos); verificación manual de credenciales en `scripts/check_credentials.py` (1 llamada Gemini + login SMTP, sin envíos) |
 | 2026-12-17 | Flujo OAuth con `google-auth-oauthlib` + PKCE y `prompt=consent` (plan B: reauth semanal); servidor de callback propio porque `run_local_server` no permite el path `/auth/callback` registrado |
 | 2026-12-17 | `redirect_uri` → `http://127.0.0.1:8000/auth/callback`: Windows resuelve `localhost` → `::1` y el callback solo escucha IPv4 (`127.0.0.1`); forwarding WSL2 verificado con `curl.exe` y Chrome headless de Windows |
+| 2026-12-17 | Scope `youtube.readonly` hasta la Fase 4 (token sin poder de escritura durante todo el desarrollo); `force-ssl` recién en Fase 4 con re-autorización |
+| 2026-12-17 | Guard de allowlist `app/youtube_guard.py`: la app jamás toca videos, canales ni comentarios ajenos; único borrado posible = undo de 5 min de un comentario propio con confirmación del dueño (PLAN §11.4) |
+| 2026-12-18 | `youtube.readonly` no sirve para leer comentarios (403 `insufficientPermissions`: `commentThreads.list`/`comments.list` exigen `force-ssl` con OAuth). Lecturas por API key hasta Fase 4: no existe credencial escribible durante el desarrollo y se elimina la re-auth semanal hasta Fase 4 |
+| 2026-12-20 | Desarrollo y testing contra un **segundo canal de YouTube** (cuenta dev): token `force-ssl` (leer y responder) autorizado solo contra el canal dev; lecturas por API key; el canal real se conecta recién al final con `YOUTUBE_CHANNEL_ID` + re-auth + checkpoint. DB del canal real respaldada como `data/app.db.bak-canal-real` |
 
 ---
 

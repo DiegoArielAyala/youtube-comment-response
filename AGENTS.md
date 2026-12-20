@@ -25,6 +25,7 @@ Corre 24/7 en **Oracle Cloud Always Free**, con panel privado por **Tailscale Se
 8. **Mismo idioma y fidelidad al estilo.** Nunca inventar un tono que el youtuber no usa.
 9. **Todos los comentarios nuevos de terceros generan email**, incluidos spam y emoji-only. Excluir propios, ya respondidos y resueltos.
 10. **Backup antes de cambios destructivos.** Restore probado antes de considerar producción.
+11. **Canal de desarrollo; aislamiento por cuenta.** Ni el agente ni la app pueden editar/eliminar videos ni moderar/borrar comentarios ajenos, en ninguna fase. Todo el desarrollo y testing corre contra el **canal de desarrollo** (`YOUTUBE_CHANNEL_ID` = canal dev); el canal real solo se conecta al final del proyecto: cambiar `YOUTUBE_CHANNEL_ID`, re-autorizar con la cuenta real y obtener checkpoint del usuario. Las lecturas usan una API key (`YOUTUBE_API_KEY`, no puede escribir) y el token OAuth es `youtube.force-ssl` (leer y responder) contra el canal dev.Únicas escrituras posibles (solo desde la Fase 4): `comments.insert` con aprobación humana y `comments.delete` únicamente como undo de 5 min de un comentario publicado por este servicio, confirmado por el dueño del canal. Todo servicio de YouTube pasa por `app/youtube_guard.py`; extender el allowlist exige checkpoint (PLAN §11.4).
 
 ---
 
@@ -155,7 +156,8 @@ Al cerrar:
 - Links de acción: HMAC-SHA256, comparación en tiempo constante, un solo uso, expiración, binding a `draft_id` + `action` + `channel_id`.
 - `Referrer-Policy: no-referrer` en páginas con token.
 - Tokens OAuth cifrados con Fernet; clave en `.env`.
-- Scope mínimo: `youtube.force-ssl`.
+- Lecturas: API key restringida a YouTube Data API v3 (`YOUTUBE_API_KEY`) vía `app.youtube.build_service`, sin OAuth — no puede escribir. Token OAuth `force-ssl` (leer y responder) autorizado **solo contra el canal de desarrollo** hasta la Fase final; cambiar de cuenta exige checkpoint (§11.4). El consent screen debe listar el scope vigente y tener ambas cuentas en *Test users*.
+- Guard de YouTube (`app/youtube_guard.py`): allowlist de recursos/métodos; bloquea `videos`, `channels`, `playlists` y cualquier `comment.*`/`commentThreads.*` distinto de `list` (lanza `YouTubeGuardError`). La Fase 4 solo puede agregar `comments.insert` y `comments.delete` (undo propio, confirmado por el dueño), con checkpoint.
 - Input: truncar y sanitizar comentarios; validar salida de IA contra esquema.
 - Prompt injection: comentario delimitado como dato no confiable; el modelo sin tools; aprobación humana.
 - Salida HTML escapada; ORM para SQL; sin URLs controladas por usuario (evitar SSRF).
@@ -249,6 +251,9 @@ Crear al inicio de la fase correspondiente, no antes:
 | 2026-12-10 | Spam con IA corta; emoji-only local |
 | 2026-12-10 | Sin sugerencia de no responder |
 | 2026-12-10 | Reclaim aceptado + backups 2 destinos + runbook |
+| 2026-12-17 | Scope `youtube.readonly` hasta Fase 4 + guard de allowlist `app/youtube_guard.py`; único borrado posible = undo 5 min de comentario propio con confirmación del dueño |
+| 2026-12-18 | Lecturas por API key (no puede escribir) hasta Fase 4; `youtube.readonly` no sirve para leer comentarios (403), `force-ssl` recién en Fase 4 |
+| 2026-12-20 | Desarrollo contra un canal de descarte con token `force-ssl` (leer y responder); el canal real se conecta recién al final (`YOUTUBE_CHANNEL_ID` + re-auth + checkpoint) |
 
 ---
 
@@ -258,5 +263,7 @@ Crear al inicio de la fase correspondiente, no antes:
 - No ejecutar comandos destructivos (`rm -rf`, borrar DB, revocar tokens) sin confirmación.
 - No modificar `PLAN.md` en su alcance sin aprobación; sí actualizar checkboxes y registro.
 - No inventar IDs, credenciales, cuotas ni endpoints de API.
+- Nunca escribir ni ejecutar scripts o comandos que muten el canal de YouTube (subir/borrar/modificar videos, moderar u ocultar comentarios, borrar comentarios ajenos). En desarrollo, toda prueba contra la API real es de solo lectura salvo las acciones aprobadas de la Fase 4; el código de la app debe pasar siempre por `app/youtube_guard.py` (PLAN §11.4).
+- Todo desarrollo y testing se hace contra el **canal de desarrollo**; nunca cambiar `YOUTUBE_CHANNEL_ID` al canal real ni probar acciones contra él sin checkpoint (PLAN §11.4).
 - Si una API cambia o un requisito es ambiguo, detenerse y preguntar.
 - Ante duda de costo o seguridad, la respuesta por defecto es **no** y consultar.

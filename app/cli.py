@@ -1,8 +1,8 @@
 """Command line entry points (plan §14.1).
 
 ``python -m app.cli authorize`` runs the OAuth flow in a browser, stores the
-tokens encrypted and then lists recent comments to prove the credential works
-(phase 1.1 acceptance criterion).
+tokens encrypted and then lists recent comments through the read-only API key
+service (phase 1.1 acceptance criterion; plan §7.1 and §11.4).
 """
 
 from __future__ import annotations
@@ -13,13 +13,12 @@ import webbrowser
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from googleapiclient.discovery import build
 from sqlalchemy.orm import Session
 
 from app import oauth
 from app.config import Settings, get_settings
 from app.db import SessionLocal
-from app.youtube import YouTubeClient
+from app.youtube import YouTubeClient, build_service
 
 COMMENT_TEXT_LIMIT = 120
 
@@ -51,10 +50,6 @@ def wait_for_code(
         return server.wait_for_code(expected_state=state)
 
 
-def build_service(credentials: Any) -> Any:
-    return build("youtube", "v3", credentials=credentials, cache_discovery=False)
-
-
 def cmd_authorize(
     limit: int = 5, *, session: Session | None = None, settings: Settings | None = None
 ) -> int:
@@ -62,6 +57,10 @@ def cmd_authorize(
     settings = settings or get_settings()
     if not settings.youtube_channel_id:
         print("YOUTUBE_CHANNEL_ID is missing from .env", file=sys.stderr)
+        return 1
+    if not settings.youtube_api_key:
+        # reads go through the API key: without it nothing can be listed
+        print("YOUTUBE_API_KEY is missing from .env", file=sys.stderr)
         return 1
 
     own_session = session is None
@@ -82,8 +81,9 @@ def cmd_authorize(
                 credentials=credentials,
                 fernet_key=settings.fernet_key,
             )
-            # read back from the database: proves the stored token is usable
-            credentials = oauth.load_credentials(
+            # read back from the database: proves the stored token decrypts
+            # (it is only used from Phase 4 on — plan §7.1, §11.4)
+            oauth.load_credentials(
                 session,
                 channel_id=settings.youtube_channel_id,
                 fernet_key=settings.fernet_key,
@@ -93,8 +93,10 @@ def cmd_authorize(
         except oauth.OAuthError as exc:
             print(f"authorization failed: {exc}", file=sys.stderr)
             return 1
+        # reads use the API key: it cannot write, so during Phases 0–3 no
+        # write-capable credential exists (plan §11.4)
         client = YouTubeClient(
-            build_service(credentials), settings.youtube_channel_id
+            build_service(settings), settings.youtube_channel_id
         )
         threads = client.list_threads()
     finally:

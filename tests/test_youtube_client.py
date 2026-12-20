@@ -1,10 +1,13 @@
 import json
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from app.youtube import YouTubeClient
+from app.config import Settings
+from app.youtube import YouTubeClient, build_service
+from app.youtube_guard import GuardedYouTubeService
 from tests.fakes.youtube import FakeYouTubeService
 
 FIXTURES = Path(__file__).parent / "fixtures" / "youtube"
@@ -40,6 +43,31 @@ def make_client(service: FakeYouTubeService | None = None) -> YouTubeClient:
 def test_constructor_rejects_missing_channel_id() -> None:
     with pytest.raises(ValueError, match="channel_id"):
         YouTubeClient(make_service(), channel_id="")
+
+
+def test_build_service_requires_an_api_key() -> None:
+    with pytest.raises(ValueError, match="YOUTUBE_API_KEY"):
+        build_service(Settings(youtube_api_key=""))
+
+
+def test_build_service_uses_the_api_key_and_returns_the_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+    fake = make_service()
+
+    def fake_build(api: str, version: str, **kwargs: Any) -> Any:
+        captured["api"] = api
+        captured.update(kwargs)
+        return fake
+
+    monkeypatch.setattr("app.youtube.build", fake_build)
+    service = build_service(Settings(youtube_api_key="AIza-test-key"))
+
+    assert isinstance(service, GuardedYouTubeService)
+    assert captured["api"] == "youtube"
+    assert captured["developerKey"] == "AIza-test-key"
+    assert "credentials" not in captured  # reads never carry OAuth (plan §11.4)
 
 
 def test_list_threads_paginates_and_passes_plan_parameters() -> None:
