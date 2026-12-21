@@ -12,13 +12,22 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.clock import utcnow
+from app.db import Base, failed_unique_constraints
 from app.enums import CommentStatus
 from app.models import Channel, Comment, Video
 from app.youtube import CommentNode
+
+# A concurrent run of this job can commit a row we had already read as absent.
+# Only those two constraints may be treated as that race and replayed; anything
+# else (a dangling FK, a NOT NULL, a constraint this path never writes) is a
+# bug and must surface on the first attempt.
+MAX_INGEST_ATTEMPTS = 2
+EXPECTED_INGEST_CONFLICTS = frozenset({"comments.comment_id", "videos.video_id"})
 
 
 @dataclass(frozen=True)
@@ -40,13 +49,33 @@ def ingest_comments(
     """Persist a fetched comment tree, applying filters and dedup.
 
     Commits atomically: watermark, video upserts and comment rows land together.
+
+    A concurrent run may commit the same ``comment_id`` between our read and our
+    insert. Only when that happens — and only for the constraints listed in
+    ``EXPECTED_INGEST_CONFLICTS`` — the whole run is replayed once, so dedup,
+    scope, flips and the baseline are all decided again against fresh rows.
     """
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            return _ingest_once(session, nodes, channel_id)
+        except IntegrityError as exc:
+            if attempt >= MAX_INGEST_ATTEMPTS or not _is_expected_conflict(exc):
+                raise
+            session.rollback()
+
+
+def _ingest_once(
+    session: Session, nodes: Sequence[CommentNode], channel_id: str
+) -> IngestStats:
+    """Read, decide and commit one time; the caller owns the retry policy."""
     channel = session.scalar(select(Channel).where(Channel.channel_id == channel_id))
     if channel is None:
         raise ValueError(f"channel not found: {channel_id}")
 
     stats = IngestStats(total=len(nodes))
-    watermark, stats = _apply_baseline(channel, nodes, stats)
+    watermark, stats = _apply_baseline(session, channel, nodes, stats)
     channel.last_synced_at = utcnow()
 
     nodes_by_id = {node.comment_id: node for node in nodes}
@@ -118,16 +147,36 @@ def ingest_comments(
 
 
 def _apply_baseline(
-    channel: Channel, nodes: Sequence[CommentNode], stats: IngestStats
+    session: Session,
+    channel: Channel,
+    nodes: Sequence[CommentNode],
+    stats: IngestStats,
 ) -> tuple[datetime | None, IngestStats]:
-    """Set the one-shot watermark on the first run (everything older is ignored)."""
+    """Set the one-shot watermark on the first run (everything older is ignored).
+
+    The write is a single conditional UPDATE, so two first runs racing each
+    other can never move the watermark backwards: the newest value wins and the
+    losing writer adopts it instead of overwriting it.
+    """
     if channel.watermark_at is not None:
         return channel.watermark_at, stats
     if not nodes:
         return None, stats
     watermark = max(node.published_at for node in nodes)
-    channel.watermark_at = watermark
-    return watermark, replace(stats, watermark_set=True)
+    result = session.execute(
+        update(Channel)
+        .where(
+            Channel.channel_id == channel.channel_id,
+            or_(Channel.watermark_at.is_(None), Channel.watermark_at < watermark),
+        )
+        .values(watermark_at=watermark)
+    )
+    # Mirror whichever value won into the identity map: the later flush of
+    # last_synced_at must not write back a stale watermark.
+    session.refresh(channel)
+    if result.rowcount == 0:
+        return channel.watermark_at, stats  # a concurrent baseline won the race
+    return channel.watermark_at, replace(stats, watermark_set=True)
 
 
 def _youtuber_replies_by_thread(
@@ -192,3 +241,25 @@ def _in_scope(
     if row is not None:
         return row.author_channel_id == channel_id
     return False  # unknown parent: conservative, never email on a guess
+
+
+def _is_expected_conflict(exc: IntegrityError) -> bool:
+    """True only for the unique constraints this ingest can legitimately race on.
+
+    The failing constraint has to be both allowed by ``EXPECTED_INGEST_CONFLICTS``
+    and a real unique column of our schema, so a drifted allowlist entry can
+    never silently turn a bug into a replay.
+    """
+    failed = failed_unique_constraints(exc)
+    if not failed or not failed <= EXPECTED_INGEST_CONFLICTS:
+        return False
+    return all(_is_unique_column(spec) for spec in failed)
+
+
+def _is_unique_column(spec: str) -> bool:
+    table_name, _, column_name = spec.partition(".")
+    table = Base.metadata.tables.get(table_name)
+    if table is None or column_name not in table.c:
+        return False
+    column = table.c[column_name]
+    return bool(column.unique or column.primary_key)

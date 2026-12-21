@@ -1,9 +1,11 @@
+import re
 import sqlite3
 from collections.abc import Generator
 from pathlib import Path
 
 from sqlalchemy import MetaData, create_engine, event
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -52,6 +54,29 @@ def _set_sqlite_pragmas(dbapi_connection: object, _connection_record: object) ->
         cursor.execute("PRAGMA busy_timeout=5000")
     finally:
         cursor.close()
+
+
+_UNIQUE_CONSTRAINT_RE = re.compile(
+    r"UNIQUE constraint failed: (?P<columns>"
+    r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)?"
+    r"(?:\s*,\s*[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)?)*)"
+)
+
+
+def failed_unique_constraints(exc: IntegrityError) -> frozenset[str]:
+    """Identify the ``table.column`` constraints behind a UNIQUE failure.
+
+    SQLite only reports which constraint failed inside the error text, so the
+    message is parsed into identities instead of matching a generic phrase:
+    callers decide which constraints they accept as an expected race. An
+    unparsable message yields an empty set, so nothing is ever replayed unless
+    the failing constraint can be named.
+    """
+    original = getattr(exc, "orig", None)
+    match = _UNIQUE_CONSTRAINT_RE.search(str(original) if original is not None else str(exc))
+    if match is None:
+        return frozenset()
+    return frozenset(part.strip() for part in match.group("columns").split(","))
 
 
 def make_session_factory(engine: Engine) -> sessionmaker[Session]:
