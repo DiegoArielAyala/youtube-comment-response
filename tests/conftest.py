@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -6,9 +7,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from app import models  # noqa: F401  # registers tables on Base.metadata
-from app.db import Base, make_engine, make_session_factory
-from app.main import app
+# Roadmap 0.4: tests run in their own environment and must never read
+# .env.dev / .env.prod (real credentials), whatever the shell exports.
+os.environ["APP_ENV"] = "test"
+
+from app import models  # noqa: E402, F401  # registers tables on Base.metadata
+from app.db import Base, make_engine, make_session_factory  # noqa: E402
+from app.main import app  # noqa: E402
 
 
 @pytest.fixture()

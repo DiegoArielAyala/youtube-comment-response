@@ -301,7 +301,7 @@ Una llamada a Gemini genera un JSON con:
   - Tailscale Serve (sin exposición pública).
   - Password admin + sesión HttpOnly/Secure/SameSite + CSRF + lockout.
   - Links HMAC, un solo uso, expiración, binding a draft/canal/acción.
-  - Tokens OAuth cifrados con Fernet; clave en `.env` (600).
+  - Tokens OAuth cifrados con Fernet; clave en `.env.dev`/`.env.prod` (600).
   - Aislamiento por cuenta: desarrollo y testing contra un canal de descarte; token `force-ssl` (leer y responder) solo contra ese canal hasta la Fase final (§11.4). Lecturas por API key + guard de allowlist.
   - Uvicorn en `127.0.0.1`; SSH solo con clave; systemd no-root.
   - Auditoría de cada acción.
@@ -347,10 +347,10 @@ Antes del canal #2 o de una segunda persona:
 6. **Desarrollo:** prohibido escribir o ejecutar scripts que muten el canal (`AGENTS.md` §15); toda prueba con la API real es de solo lectura salvo las acciones aprobadas de la Fase 4.
 
 **Cambio a la cuenta de producción (al final del desarrollo):**
-1. Backup de `data/app.db` y `.env`.
-2. Poner el `YOUTUBE_CHANNEL_ID` real en `.env`.
+1. Backup de `data/app.db` y `.env.prod`.
+2. Poner el `YOUTUBE_CHANNEL_ID` real en `.env.prod` (hoy está vacío a propósito).
 3. Consent screen: verificar que el email de la cuenta real esté en *Test users*.
-4. Correr `python -m app.cli authorize` con la cuenta real (token nuevo para el canal real).
+4. Correr `APP_ENV=prod python -m app.cli authorize` con la cuenta real (token nuevo para el canal real).
 5. DB nueva o restaurada según corresponda + `python scripts/check_credentials.py`.
 6. **Checkpoint del usuario** antes de dejar de usar el canal dev.
 
@@ -405,7 +405,7 @@ Antes del canal #2 o de una segunda persona:
 - Healthcheck externo: ping tras cada ciclo exitoso; alerta si no late.
 
 ### 14.3 Backups
-- Cada 6–12 h: `app.db`, `.env` (cifrado), perfiles de estilo, config.
+- Cada 6–12 h: `app.db`, `.env.prod` (cifrado), perfiles de estilo, config.
 - Destinos: Oracle Object Storage + PC/NAS por Tailscale.
 - Retención: 7 diarios + 4 semanales.
 - **Restore probado** antes de considerar el sistema "en producción".
@@ -414,7 +414,7 @@ Antes del canal #2 o de una segunda persona:
 ### 14.4 Runbook de reclaim
 1. Detectar caída (healthcheck).
 2. Crear VM Always Free (misma home region, mismo hostname).
-3. Instalar dependencias y restaurar `app.db` + `.env`.
+3. Instalar dependencias y restaurar `app.db` + `.env.prod`.
 4. Instalar Tailscale con el mismo hostname; limpiar nodo viejo.
 5. Levantar systemd; verificar `/health`.
 6. Si el token OAuth falló, correr `authorize`.
@@ -433,12 +433,28 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - [ ] **0.1 Cuentas y credenciales**
   - Entregable: checklist completo (Google Cloud, Gemini, Gmail, Oracle, Tailscale).
   - Aceptación: todas las credenciales probadas en un script mínimo.
+  - Faltan 2 ítems (verificado 2026-12-21): API key de YouTube Data API v3 (§19) y
+    cuenta Oracle Cloud + VM + bucket + clave SSH (§19, `Fase0.1.md`). El resto de las
+    credenciales ya está probado con `scripts/check_credentials.py`.
 - [x] **0.2 Esqueleto del proyecto**
   - Entregable: repo, `pyproject.toml`, config, `/health`, tests base, `AGENTS.md`.
   - Aceptación: `pytest` verde y `GET /health` responde.
 - [x] **0.3 Modelo de datos**
   - Entregable: modelos SQLAlchemy + creación/migración de SQLite.
   - Aceptación: tablas creadas, constraints e índices verificados.
+- [x] **0.4 Separación dev/prod de la configuración**
+  - Entregable: `APP_ENV` (`dev`/`prod`/`test`) elegido **desde el shell** selecciona
+    `.env.dev` / `.env.prod` (en `test` no se lee ningún archivo); `APP_ENV` ausente o
+    desconocido **detiene el arranque**; DB separada desde el inicio
+    (`data/dev.db` para dev, `data/app.db` para prod); plantillas `.env.dev` y
+    `.env.prod` listas para completar.
+  - Aceptación: `pytest -q` verde con tests nuevos del selector, `ruff` limpio,
+    `APP_ENV=dev` muestra `env: dev` leyendo `.env.dev`, y sin `APP_ENV` la app no arranca.
+  - Riesgos: el engine de `app/db.py` se crea al importar (el selector tiene que estar
+    resuelto antes); `alembic/env.py` y `scripts/check_credentials.py` deben usar el
+    mismo selector; `.env` quedó obsoleto y fue **eliminado** (2026-12-21).
+  - Fuera de este paso: completar valores, correr `authorize` con el canal secundario
+    y migrar `data/dev.db` (eso es el paso B de la separación).
 
 ### Fase 1 — Lectura de YouTube
 - [x] **1.1 OAuth**
@@ -540,7 +556,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | Link de email actuado por escáner | Publicación accidental | Tailscale privado + token + undo |
 | Gmail App Password | Sin emails | 2FA + verificación en Fase 0 |
 | Estilo pobre al inicio | Respuestas genéricas | Bootstrap + ediciones + perfil versionado |
-| Fuga de secretos | Abuso | `.env` 600, cifrado, rotación, logs redactados |
+| Fuga de secretos | Abuso | `.env.dev`/`.env.prod` 600, cifrado, rotación, logs redactados |
 
 ---
 
@@ -566,11 +582,12 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - [x] OAuth client tipo Web con redirect `http://localhost:8000/auth/callback` (y el de Tailscale si aplica).
 - [x] Client ID + Client Secret.
 - [x] API key de Gemini (AI Studio, sin billing) — probada con `gemini-3.5-flash`.
-- [ ] API key de YouTube Data API v3 (restringida a esa API) para lecturas sin OAuth → **pendiente de crear**.
+- [x] API key de YouTube Data API v3 (restringida a esa API) para lecturas sin OAuth → creada y cargada en `.env.dev`; verificada 2026-12-21 con `scripts/check_credentials.py` (leyó 1 comment thread) y usada por `cli authorize`.
 - [x] Gmail App Password (16 caracteres) — probada con login SMTP.
 - [ ] Cuenta Oracle Cloud + VM Always Free + clave SSH + bucket Object Storage → **pendiente**.
 - [ ] Cuenta Tailscale + instalación en VM, PC y celular → PC y celular listos; VM en Fase 5.
-- [x] Secretos generados: `FERNET_KEY`, `HMAC_SECRET`, `ADMIN_PASSWORD_HASH`, `SESSION_SECRET` (`.env` 600; el hash Argon2 se genera en Fase 3.3).
+- [x] Secretos generados: `FERNET_KEY`, `HMAC_SECRET`, `SESSION_SECRET`, `ADMIN_PASSWORD` (`.env.dev`, permisos 600).
+- [ ] `ADMIN_PASSWORD_HASH` (Argon2) → **no existe todavía**: se genera en la **Fase 3.3** junto al login del panel (verificado 2026-12-21: clave vacía en `.env.dev`; no hay código que lo genere ni lo verifique — `app/config.py` solo lo declara).
 
 ---
 
@@ -606,14 +623,44 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-17 | Guard de allowlist `app/youtube_guard.py`: la app jamás toca videos, canales ni comentarios ajenos; único borrado posible = undo de 5 min de un comentario propio con confirmación del dueño (PLAN §11.4) |
 | 2026-12-18 | `youtube.readonly` no sirve para leer comentarios (403 `insufficientPermissions`: `commentThreads.list`/`comments.list` exigen `force-ssl` con OAuth). Lecturas por API key hasta Fase 4: no existe credencial escribible durante el desarrollo y se elimina la re-auth semanal hasta Fase 4 |
 | 2026-12-20 | Desarrollo y testing contra un **segundo canal de YouTube** (cuenta dev): token `force-ssl` (leer y responder) autorizado solo contra el canal dev; lecturas por API key; el canal real se conecta recién al final con `YOUTUBE_CHANNEL_ID` + re-auth + checkpoint. DB del canal real respaldada como `data/app.db.bak-canal-real` |
+| 2026-12-21 | Separación dev/prod (paso 0.4): `APP_ENV` (`dev`/`prod`/`test`) se exporta **en el shell** y selecciona `.env.dev` / `.env.prod` (en `test` no se lee ningún archivo); `APP_ENV` ausente o desconocido **detiene el arranque** (`app/config.ConfigError`); DB separada desde el inicio (`data/dev.db` para dev, `data/app.db` para prod); `.env` queda obsoleto |
 
 ---
 
 ## 21. Próximo paso
 
-1. Revisar este plan y `AGENTS.md`.
-2. Comenzar **Fase 0.1** (credenciales) y **0.2** (esqueleto).
-3. Antes de cada paso: releer requisitos, acordar criterio de aceptación y riesgos.
-4. Al cerrar cada paso: tests, demo, actualizar checkbox y registro de decisiones.
+**Estado del roadmap al 2026-12-21** (verificado con `git log`, `pytest` y revisión de archivos):
 
-**No se escribe código de negocio hasta cerrar la Fase 0.**
+- **Cerradas:** 0.2, 0.3, 0.4 (+ paso B), 1.1, 1.2, 1.3 (commits `c7b4287`,
+  `cdf8bfa` + trabajo local del 0.4).
+- **Abiertas:** 0.1 (cuenta Oracle Cloud), Fases 2, 3, 4 y 5 completas.
+
+**Pendientes de las fases ya cerradas:**
+- 0.1: cuenta Oracle Cloud + VM + bucket + clave SSH (§19). La API key de
+  YouTube ya está creada y verificada (2026-12-21).
+- 0.4 cerrado el 2026-12-21: `.env.dev` completo (salvo `ADMIN_PASSWORD_HASH`,
+  Fase 3.3), `data/dev.db` migrada, `check_credentials.py` en verde para
+  YouTube API key y Gmail (**Gemini quedó sin verificar**: 503 y luego timeout
+  externos, reintentar), `authorize` completado contra el canal dev
+  (`UCSskora…`, distinto del real) y **`.env` eliminado**.
+  `.env.prod` sigue vacío a propósito: se completa recién al final (§11.4).
+  Docs actualizadas al cambio `.env` → `.env.dev`/`.env.prod`: `README.md`,
+  `AGENTS.md`, `Fase0.1.md` y `PLAN.md` (§13, §11.4, §14.3, §18, tabla de riesgos).
+- 1.3: las carreras de concurrencia detectadas en `app/pipeline.py` quedaron en
+  verde (7 tests de `tests/test_concurrency.py`) tras cambios en
+  `app/pipeline.py` y `app/db.py` (replay acotado de `IntegrityError` + watermark
+  con UPDATE condicional); ambos archivos quedan trackeados en este cierre.
+- 1.x: comandos `python -m app.cli check` y `backfill --days N` documentados en
+  §14.1 y `AGENTS.md §5` todavía no existen en `app/cli.py`.
+- Repo: 4 commits locales sin pushear al remoto (2 originales + este cierre).
+
+**Siguiente paso: Fase 2.1 — Wrapper Gemini** (cliente, guard `FREE_TIER_ONLY`,
+topes diarios y por ciclo, backoff 429, métricas). Aceptación de 2.1: no arranca
+sin `FREE_TIER_ONLY=true` y respeta los topes.
+
+1. Releer 2.1 y acordar objetivo, entradas, criterio de aceptación y riesgos (AGENTS.md §7).
+2. Implementar el cambio más pequeño que cumpla el criterio, con tests y mocks (sin llamadas reales).
+3. Cerrar con `pytest -q`, `ruff check .`, demo, checkbox + registro de decisiones y **checkpoint del usuario**.
+
+**Regla vigente:** no se avanza de fase sin checkpoint; el código de negocio de
+publicación recién empieza en la Fase 4 y exige extender el allowlist con aprobación (§11.4).

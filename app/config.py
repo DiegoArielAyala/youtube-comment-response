@@ -1,11 +1,75 @@
+"""Application settings (plan §5, §13 and roadmap step 0.4).
+
+Configuration is split per environment and selected by ``APP_ENV``:
+
+- ``dev``  → ``.env.dev``  (development channel, ``data/dev.db``)
+- ``prod`` → ``.env.prod`` (real channel, ``data/app.db``)
+- ``test`` → no dotenv file at all: tests rely on defaults and explicit values
+
+``APP_ENV`` is read **only from the process environment** (shell, systemd, CI)
+because the file to load depends on it, so it cannot live inside that file. A
+missing or unknown value fails fast: silently falling back to another
+environment could point the app at the wrong YouTube channel (plan §11.4).
+
+Precedence: explicit constructor arguments > process environment > dotenv file
+of the selected environment > field defaults.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
 from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
+
+VALID_ENVS: tuple[str, ...] = ("dev", "prod", "test")
+
+# ``test`` deliberately reads no file: tests must never see real credentials.
+ENV_FILES: dict[str, str | None] = {
+    "dev": ".env.dev",
+    "prod": ".env.prod",
+    "test": None,
+}
+
+
+class ConfigError(RuntimeError):
+    """``APP_ENV`` is missing or unknown, or its dotenv file does not exist."""
+
+
+def resolve_app_env() -> str:
+    """Return the environment chosen by the ``APP_ENV`` process variable."""
+    raw = os.environ.get("APP_ENV", "").strip().lower()
+    if not raw:
+        raise ConfigError(
+            "APP_ENV is not set; choose one of dev, prod, test "
+            "(example: APP_ENV=dev uv run uvicorn app.main:app)"
+        )
+    if raw not in VALID_ENVS:
+        raise ConfigError(
+            f"APP_ENV={raw!r} is unknown; expected one of: {', '.join(VALID_ENVS)}"
+        )
+    return raw
+
+
+def env_file_for(app_env: str) -> str | None:
+    """Return the dotenv path of ``app_env``, or ``None`` when it reads no file."""
+    path = ENV_FILES[app_env]
+    if path is None:
+        return None
+    if not Path(path).is_file():
+        raise ConfigError(
+            f"APP_ENV={app_env} needs {path!r}, which does not exist; "
+            "create it from .env.example (see README)."
+        )
+    return path
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=None, env_file_encoding="utf-8", extra="ignore")
 
-    app_env: str = "local"
+    app_env: str = ""
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     base_url: str = "http://127.0.0.1:8000"
@@ -38,6 +102,22 @@ class Settings(BaseSettings):
     ai_max_output_tokens: int = 300
     scheduler_interval_minutes: int = 30
     undo_window_minutes: int = 5
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[Settings],
+        init_settings: Any,
+        env_settings: Any,
+        dotenv_settings: Any,
+        file_secret_settings: Any,
+    ) -> tuple[Any, ...]:
+        """Load the dotenv file that matches ``APP_ENV`` (roadmap step 0.4)."""
+        path = env_file_for(resolve_app_env())
+        if path is None:
+            return (init_settings, env_settings, file_secret_settings)
+        dotenv = DotEnvSettingsSource(settings_cls, env_file=path)
+        return (init_settings, env_settings, dotenv, file_secret_settings)
 
 
 def get_settings() -> Settings:

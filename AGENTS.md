@@ -19,7 +19,7 @@ Corre 24/7 en **Oracle Cloud Always Free**, con panel privado por **Tailscale Se
 2. **Costo cero.** Nunca activar billing en Google Cloud/Gemini, nunca upgradear Oracle a PAYG, nunca agregar APIs o servicios pagos. `FREE_TIER_ONLY=true` es obligatorio.
 3. **Un solo canal.** No construir multi-tenant ahora. Mantener `channel_id` en todas las tablas para una futura expansión.
 4. **La IA no es un servicio público.** No crear endpoints que acepten prompts arbitrarios. Solo `generar_respuesta(comentario, contexto, estilo)` con prompt fijo del servidor.
-5. **Secretos fuera del repo y de los logs.** Tokens OAuth cifrados con Fernet; `.env` con permisos 600; redactar en logs.
+5. **Secretos fuera del repo y de los logs.** Tokens OAuth cifrados con Fernet; `.env.dev`/`.env.prod` con permisos 600; redactar en logs.
 6. **Aprobación humana + `resolved` permanente.** Un comentario marcado como "no responder" no vuelve a aparecer hasta reapertura manual.
 7. **Retención de datos de YouTube ~30 días.** Implementar limpieza/refresco; validar términos vigentes.
 8. **Mismo idioma y fidelidad al estilo.** Nunca inventar un tono que el youtuber no usa.
@@ -72,8 +72,11 @@ youtube-comment-response/
 │   └── static/
 ├── scripts/
 ├── tests/
-├── data/app.db
-├── .env.example
+├── data/dev.db              # entorno dev (APP_ENV=dev)
+├── data/app.db              # entorno prod (APP_ENV=prod)
+├── .env.example             # plantilla documentada
+├── .env.dev                 # valores reales de desarrollo (600, sin commitear)
+├── .env.prod                # valores de producción, solo al final (§11.4)
 ├── pyproject.toml
 └── README.md
 ```
@@ -84,28 +87,36 @@ Las skills se crean al inicio de cada fase en `.opencode/skills/<id>/SKILL.md`.
 
 ## 5. Comandos
 
+Todo comando que toca configuración, DB, OAuth o YouTube necesita `APP_ENV`
+(`dev` | `prod` | `test`), exportado **en el shell**: sin él la app no arranca
+(`app.config.ConfigError`) y el entorno equivocado podría apuntar al canal
+equivocado. `test` no lee ningún `.env` (lo fija `tests/conftest.py`).
+
 ```bash
-# Instalación (a definir en Fase 0.2)
+# Instalación
 uv sync                      # o: pip install -e .
 
-# Desarrollo
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+# Desarrollo (canal secundario, data/dev.db)
+APP_ENV=dev uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
-# OAuth inicial
-python -m app.cli authorize
+# OAuth inicial (canal dev; requiere el puerto del callback libre)
+APP_ENV=dev python -m app.cli authorize
 
 # Ejecución manual
-python -m app.cli check
-python -m app.cli backfill --days 7
+APP_ENV=dev python -m app.cli check
+APP_ENV=dev python -m app.cli backfill --days 7
 
-# Tests y lint
+# Verificación de credenciales (1 lectura YouTube + 1 Gemini + login SMTP)
+APP_ENV=dev python scripts/check_credentials.py
+
+# Tests y lint (no necesitan APP_ENV: lo fija tests/conftest.py)
 pytest -q
 ruff check .
 
-# Migraciones (SQLite)
-alembic current                 # versión aplicada
-alembic upgrade head            # aplica migraciones pendientes
-alembic revision --autogenerate -m "descripcion"
+# Migraciones (SQLite) — con APP_ENV=dev crea/migra data/dev.db
+APP_ENV=dev alembic current              # versión aplicada
+APP_ENV=dev alembic upgrade head         # aplica migraciones pendientes
+APP_ENV=dev alembic revision --autogenerate -m "descripcion"
 ```
 
 No agregar comandos a esta lista hasta que existan y funcionen.
@@ -155,7 +166,8 @@ Al cerrar:
 - Password admin con Argon2; sesión HttpOnly/Secure/SameSite; CSRF; rate limit; lockout.
 - Links de acción: HMAC-SHA256, comparación en tiempo constante, un solo uso, expiración, binding a `draft_id` + `action` + `channel_id`.
 - `Referrer-Policy: no-referrer` en páginas con token.
-- Tokens OAuth cifrados con Fernet; clave en `.env`.
+- Tokens OAuth cifrados con Fernet; clave en `.env.dev`/`.env.prod` (600).
+- Configuración por entorno: `APP_ENV` (shell) elige `.env.dev`/`.env.prod`; sin él la app no arranca. Tests con `APP_ENV=test` (sin archivo).
 - Lecturas: API key restringida a YouTube Data API v3 (`YOUTUBE_API_KEY`) vía `app.youtube.build_service`, sin OAuth — no puede escribir. Token OAuth `force-ssl` (leer y responder) autorizado **solo contra el canal de desarrollo** hasta la Fase final; cambiar de cuenta exige checkpoint (§11.4). El consent screen debe listar el scope vigente y tener ambas cuentas en *Test users*.
 - Guard de YouTube (`app/youtube_guard.py`): allowlist de recursos/métodos; bloquea `videos`, `channels`, `playlists` y cualquier `comment.*`/`commentThreads.*` distinto de `list` (lanza `YouTubeGuardError`). La Fase 4 solo puede agregar `comments.insert` y `comments.delete` (undo propio, confirmado por el dueño), con checkpoint.
 - Input: truncar y sanitizar comentarios; validar salida de IA contra esquema.
@@ -164,7 +176,7 @@ Al cerrar:
 - Logs sin tokens ni texto completo de comentarios.
 - systemd como usuario no-root; SSH solo con clave; firewall mínimo.
 - Backups cifrados; incluir clave Fernet y secreto HMAC o los backups no sirven.
-- No commitear `.env`, `data/`, backups ni credenciales.
+- No commitear `.env.dev`, `.env.prod`, `data/`, backups ni credenciales (`.env.example` sí es commiteable).
 
 ---
 
@@ -254,6 +266,7 @@ Crear al inicio de la fase correspondiente, no antes:
 | 2026-12-17 | Scope `youtube.readonly` hasta Fase 4 + guard de allowlist `app/youtube_guard.py`; único borrado posible = undo 5 min de comentario propio con confirmación del dueño |
 | 2026-12-18 | Lecturas por API key (no puede escribir) hasta Fase 4; `youtube.readonly` no sirve para leer comentarios (403), `force-ssl` recién en Fase 4 |
 | 2026-12-20 | Desarrollo contra un canal de descarte con token `force-ssl` (leer y responder); el canal real se conecta recién al final (`YOUTUBE_CHANNEL_ID` + re-auth + checkpoint) |
+| 2026-12-21 | Config por entorno (paso 0.4): `APP_ENV` (`dev`/`prod`/`test`) **desde el shell** elige `.env.dev`/`.env.prod` (en `test`, ningún archivo); ausente/desconocido = no arranca; DB separada (`data/dev.db` / `data/app.db`); `.env` eliminado |
 
 ---
 

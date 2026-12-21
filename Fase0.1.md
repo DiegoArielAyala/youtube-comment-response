@@ -8,7 +8,7 @@ Riesgos de esta fase
 - Activar billing sin querer en Google → rompe el costo cero.
 - Perder el App Password o la clave SSH.
 - Crear la VM Oracle ahora y que la reclamen por idle antes de usarla.
-Regla: no me pegues secretos en el chat. Guardalos en un gestor de contraseñas y, en 0.2, los pasamos a .env con permisos 600.
+Regla: no me pegues secretos en el chat. Guardalos en un gestor de contraseñas y, en 0.2, los pasamos a `.env.dev`/`.env.prod` con permisos 600 (hoy: `.env.dev` para desarrollo).
 
 ## Estado (2026-12-15)
 - Bloque A: **completado**, con 2FA activado y acceso de dueño del canal confirmados. La app OAuth quedó en **Testing** (Google exigió verificación para publicar) → **plan B activado: reauth semanal**. Implicaciones: refresh token dura 7 días; en 0.2 hay que hacer `cli authorize` repetible y avisar por email/panel cuando el token esté por vencer.
@@ -16,7 +16,7 @@ Regla: no me pegues secretos en el chat. Guardalos en un gestor de contraseñas 
 - Bloque C: **completado y probado**. Login SMTP con STARTTLS OK (sin enviar emails).
 - Bloque D: **pendiente** (Oracle: cuenta, bucket `ycr-backups`, clave SSH). Ver nota abajo.
 - Bloque E: **completado** en PC y celular (MagicDNS/HTTPS certificates a verificar en la VM, Fase 5).
-- Bloque F: **completado**. Secretos en `.env` con permisos `600`; `ADMIN_PASSWORD_HASH` se genera en Fase 3.3.
+- Bloque F: **completado**. Secretos en `.env.dev` con permisos `600` (separado de `.env.prod` desde el paso 0.4); `ADMIN_PASSWORD_HASH` se genera en Fase 3.3.
 - Prueba de credenciales: `python scripts/check_credentials.py` (manual, no corre en `pytest`; valida formato local + 1 llamada Gemini + login SMTP).
 
 ### Bloque D — pendiente
@@ -103,7 +103,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 - HMAC_SECRET → firma los links de los emails.
 - SESSION_SECRET → sesión del panel.
 - ADMIN_PASSWORD → elegí una contraseña fuerte; el hash Argon2 lo generamos en 0.2.
-No los pegues acá. En 0.2 creamos .env con chmod 600.
+No los pegues acá. En 0.2 creamos `.env.dev` con chmod 600.
 
 ## Checklist de cierre 0.1 (2026-12-15)
 - ☑ Proyecto Google Cloud sin billing.
@@ -114,8 +114,8 @@ No los pegues acá. En 0.2 creamos .env con chmod 600.
 - ☑ Gmail 2FA + App Password guardada y probada (login SMTP).
 - ☐ Oracle cuenta Always Free + bucket ycr-backups + clave SSH → **pendiente**.
 - ☑ Tailscale en PC y celular (MagicDNS/HTTPS a verificar en la VM).
-- ☑ FERNET_KEY, HMAC_SECRET, SESSION_SECRET y ADMIN_PASSWORD guardados (`.env` 600).
-- ☑ `YOUTUBE_CHANNEL_ID` y `EMAIL_TO` cargados en `.env`.
+- ☑ FERNET_KEY, HMAC_SECRET, SESSION_SECRET y ADMIN_PASSWORD guardados (`.env.dev` 600).
+- ☑ `YOUTUBE_CHANNEL_ID` y `EMAIL_TO` cargados en `.env.dev`.
 
 ## Nota (2026-12-17) — scope de solo lectura
 
@@ -129,10 +129,10 @@ El scope vigente de la app pasó a `youtube.readonly` (Fases 0–3; PLAN §11.4)
 Se usa una **segunda cuenta de YouTube** para desarrollar y testear; el canal real se conecta recién al final del proyecto (PLAN §11.4). La app pide ahora `youtube.force-ssl` (leer y responder) y las lecturas siguen por API key. Pasos manuales:
 1. Google Cloud → OAuth consent screen → Scopes: dejar `https://www.googleapis.com/auth/youtube.force-ssl` (puede quitar `youtube.readonly`, ya no hace falta).
 2. OAuth consent screen → Test users: **agregar el email de la cuenta de desarrollo** (si no está, el flujo de authorize falla).
-3. Conseguir el channel id (`UC…`) del canal dev: YouTube → tu canal → Configuración o `https://www.youtube.com/channel/<UC…>`; ponerlo en `.env` → `YOUTUBE_CHANNEL_ID` (reemplaza al del canal real).
-4. Crear la API key si todavía no existe (pendiente desde 2026-12-18): Credentials → API key → restringir a YouTube Data API v3 → `YOUTUBE_API_KEY` en `.env`.
-5. DB: la del canal real quedó respaldada como `data/app.db.bak-canal-real`; ya se creó una `data/app.db` nueva y limpia (12 tablas, 0 canales).
-6. Correr `uv run python -m app.cli authorize` **con la cuenta de desarrollo** (guarda el token `force-ssl` del canal dev).
-7. Verificar con `uv run python scripts/check_credentials.py` (lectura real + Gemini + SMTP).
+3. Conseguir el channel id (`UC…`) del canal dev: YouTube → tu canal → Configuración o `https://www.youtube.com/channel/<UC…>`; ponerlo en `.env.dev` → `YOUTUBE_CHANNEL_ID` (hacerlo **antes** de reautorizar: el token queda guardado contra el `channel_id` configurado).
+4. ~~Crear la API key~~ **hecho 2026-12-21**: `YOUTUBE_API_KEY` cargada en `.env.dev` y verificada con `check_credentials.py`.
+5. DB: la del canal real quedó respaldada como `data/app.db.bak-canal-real`. Desde el paso 0.4 la de desarrollo es **`data/dev.db`** (creada con `APP_ENV=dev alembic upgrade head` el 2026-12-21); `data/app.db` queda reservada para producción.
+6. ~~Correr authorize con la cuenta de desarrollo~~ **hecho 2026-12-21**: `APP_ENV=dev uv run python -m app.cli authorize` guardó el token `force-ssl` en `data/dev.db` contra el canal dev `UCSskora…` (verificado: distinto del real `UCGl2Bml…`).
+7. Verificar con `APP_ENV=dev uv run python scripts/check_credentials.py` — **hecho 2026-12-21**: YouTube API key y Gmail en verde; **Gemini pendiente de reintento** (503/timeout externos).
 
 **Al terminar el proyecto:** procedimiento "Cambio a la cuenta de producción" en PLAN §11.4 (backup → `YOUTUBE_CHANNEL_ID` real → authorize con la cuenta real → checkpoint).
