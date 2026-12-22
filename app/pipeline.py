@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.clock import utcnow
-from app.db import Base, failed_unique_constraints
+from app.db import Base, failed_unique_constraints, replay_on_lock
 from app.enums import CommentStatus
 from app.models import Channel, Comment, Video
 from app.youtube import CommentNode
@@ -50,11 +50,26 @@ def ingest_comments(
 
     Commits atomically: watermark, video upserts and comment rows land together.
 
-    A concurrent run may commit the same ``comment_id`` between our read and our
-    insert. Only when that happens — and only for the constraints listed in
-    ``EXPECTED_INGEST_CONFLICTS`` — the whole run is replayed once, so dedup,
-    scope, flips and the baseline are all decided again against fresh rows.
+    Two independent policies protect this run and both replay it from the top
+    against fresh rows:
+
+    - a concurrent run committing the same ``comment_id`` between our read and
+      our insert — only for the constraints in ``EXPECTED_INGEST_CONFLICTS``;
+    - a busy database (``SQLITE_BUSY``), replayed with a short delay a bounded
+      number of times (see ``app.db.replay_on_lock``).
+
+    Neither policy can ever repeat a call to YouTube, Gemini or SMTP: the body
+    of a run is local database work only.
     """
+    return replay_on_lock(
+        session, lambda: _ingest_replaying_conflicts(session, nodes, channel_id)
+    )
+
+
+def _ingest_replaying_conflicts(
+    session: Session, nodes: Sequence[CommentNode], channel_id: str
+) -> IngestStats:
+    """Replay once when a concurrent writer wins the unique-constraint race."""
     attempt = 0
     while True:
         attempt += 1

@@ -1,11 +1,13 @@
 import re
 import sqlite3
-from collections.abc import Generator
+import time
+from collections.abc import Callable, Generator
 from pathlib import Path
+from typing import TypeVar
 
 from sqlalchemy import MetaData, create_engine, event
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -79,6 +81,55 @@ def failed_unique_constraints(exc: IntegrityError) -> frozenset[str]:
     return frozenset(part.strip() for part in match.group("columns").split(","))
 
 
+LOCK_RETRY_ATTEMPTS = 3
+LOCK_RETRY_DELAY_SECONDS = 0.2
+
+T = TypeVar("T")
+
+
+def is_lock_error(exc: OperationalError) -> bool:
+    """True when SQLite named this error as a busy or locked database.
+
+    The driver attaches the numeric error code (``sqlite_errorcode``), so the
+    decision is taken on that code — masked to its primary value so extended
+    codes such as ``SQLITE_BUSY_SNAPSHOT`` count too — and never on the wording
+    of the message. An error whose code cannot be read is not a lock error and
+    is therefore never replayed.
+    """
+    original = getattr(exc, "orig", None)
+    code = getattr(original, "sqlite_errorcode", None)
+    if not isinstance(code, int):
+        return False
+    return code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
+def replay_on_lock(
+    session: Session,
+    operation: Callable[[], T],
+    *,
+    attempts: int = LOCK_RETRY_ATTEMPTS,
+    delay: float = LOCK_RETRY_DELAY_SECONDS,
+) -> T:
+    """Run ``operation`` again while SQLite keeps the database busy.
+
+    A failed write leaves the session poisoned: SQLAlchemy requires a rollback
+    and the rows already flushed into the failed transaction are gone, so the
+    only sound retry starts clean and runs ``operation`` from the top. Callers
+    must therefore pass *local* database work — never a callable that talks to
+    YouTube, Gemini or SMTP, whose calls are never repeated (free-tier budget).
+    """
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            return operation()
+        except OperationalError as exc:
+            if attempt >= attempts or not is_lock_error(exc):
+                raise
+            session.rollback()
+            time.sleep(delay)
+
+
 def make_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, class_=Session)
 
@@ -88,5 +139,20 @@ SessionLocal = make_session_factory(engine)
 
 
 def get_db() -> Generator[Session, None, None]:
-    with SessionLocal() as session:
+    """Hand one session to a request and clean it up when the request ends.
+
+    The dependency never commits — committing is the route's explicit act —
+    and the exit path is written down here instead of relying on SQLAlchemy's
+    implicit cleanup: whatever happened, the session is rolled back (so a
+    half-written request cannot survive and a session poisoned by a failed
+    commit is recovered) and closed. The exception, including ``GeneratorExit``
+    when FastAPI closes the dependency, always propagates.
+    """
+    session = SessionLocal()
+    try:
         yield session
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
