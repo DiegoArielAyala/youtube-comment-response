@@ -72,6 +72,7 @@ youtube-comment-response/
 │   └── static/
 ├── scripts/
 ├── tests/
+├── docs/aprendizaje.md      # registro de aprendizaje (concepto, descripción, estado)
 ├── data/dev.db              # entorno dev (APP_ENV=dev)
 ├── data/app.db              # entorno prod (APP_ENV=prod)
 ├── .env.example             # plantilla documentada
@@ -138,25 +139,48 @@ No agregar comandos a esta lista hasta que existan y funcionen.
 
 ## 7. Flujo de trabajo por paso
 
+**0. Preparación de fase (solo al iniciar una fase nueva):** explicar brevemente al usuario:
+
+- qué vamos a construir y qué problema resuelve;
+- qué arquitectura, componentes e infraestructura intervienen;
+- qué tecnologías, herramientas y conceptos técnicos utilizaremos;
+- cómo se relacionan los componentes y cuál será el flujo de funcionamiento;
+- qué conocimientos nuevos debería adquirir para entenderlo;
+- las decisiones arquitectónicas ya tomadas y las restricciones existentes
+  (§2 y `PLAN.md`): **no reabrirlas salvo justificación concreta del usuario**.
+
+  Explicación clara, breve y adaptada a su nivel; sin documentación extensa.
+  **La explicación no inicia la implementación: esperar el visto bueno del
+  usuario para comenzar.**
+
 Antes de implementar:
 
 1. Releer el paso en `PLAN.md` y los requisitos relacionados.
 2. Repetir al usuario: objetivo, entradas, criterio de aceptación, riesgos.
 3. Si hay ambigüedad, preguntar antes de escribir código.
+4. Decisiones técnicas importantes (arquitectura, alcance, seguridad o
+   comportamiento del sistema): clasificarlas como **ya documentadas** en
+   `PLAN.md`/`AGENTS.md` (solo referenciar; no reabrirlas sin aprobación),
+   **pendientes** (registradas como pendientes en el `PLAN.md`) o **nuevas**.
+   Pendientes y nuevas: presentar alternativas breves con ventajas/desventajas,
+   indicar la recomendación y **esperar la aprobación del usuario antes de
+   implementar**. Decisiones menores que no cambien esos cuatro ejes: tomarlas
+   sin consultar.
 
 Durante:
 
-4. Implementar el cambio más pequeño que cumpla el criterio.
-5. Agregar o actualizar tests.
-6. Ejecutar `pytest -q` y `ruff check .`.
-7. Probar el flujo real con mocks o sandbox.
+5. Implementar el cambio más pequeño que cumpla el criterio.
+6. Agregar o actualizar tests.
+7. Ejecutar `pytest -q` y `ruff check .`.
+8. Probar el flujo real con mocks o sandbox.
 
 Al cerrar:
 
-8. Mostrar demo/resultado.
-9. Actualizar el checkbox del paso en `PLAN.md`.
-10. Registrar decisiones nuevas.
-11. **Esperar checkpoint del usuario antes de avanzar.**
+9. Mostrar demo/resultado.
+10. Actualizar el checkbox del paso en `PLAN.md`.
+11. Registrar decisiones nuevas.
+12. Actualizar `docs/aprendizaje.md` si aparecieron conceptos técnicos nuevos relevantes.
+13. **Esperar checkpoint del usuario antes de avanzar.**
 
 ---
 
@@ -214,6 +238,7 @@ Al cerrar:
 - `PLAN.md` es la fuente de verdad del alcance y las fases.
 - `README.md` (cuando exista): instalación, configuración, operación.
 - Runbook en `docs/runbook.md` (Fase 5).
+- Registro de aprendizaje en `docs/aprendizaje.md`: solo concepto, descripción breve y estado; actualizarlo al cerrar pasos (§7.12). El estado es propuesta del agente, corregible por el usuario.
 - Mantener el registro de decisiones de `PLAN.md` actualizado.
 - Comentarios de código solo cuando expliquen el "por qué", no el "qué".
 
@@ -268,6 +293,7 @@ Crear al inicio de la fase correspondiente, no antes:
 | 2026-12-18 | Lecturas por API key (no puede escribir) hasta Fase 4; `youtube.readonly` no sirve para leer comentarios (403), `force-ssl` recién en Fase 4 |
 | 2026-12-20 | Desarrollo contra un canal de descarte con token `force-ssl` (leer y responder); el canal real se conecta recién al final (`YOUTUBE_CHANNEL_ID` + re-auth + checkpoint) |
 | 2026-12-21 | Config por entorno (paso 0.4): `APP_ENV` (`dev`/`prod`/`test`) **desde el shell** elige `.env.dev`/`.env.prod` (en `test`, ningún archivo); ausente/desconocido = no arranca; DB separada (`data/dev.db` / `data/app.db`); `.env` eliminado |
+| 2026-12-22 | Metodología de aprendizaje: explicación de preparación por fase (con decisiones ya tomadas y restricciones, sin reabrirlas), decisiones técnicas clasificadas (ya documentadas / pendientes / nuevas) con aprobación del usuario, y registro de conceptos en `docs/aprendizaje.md` (§7) |
 
 ---
 

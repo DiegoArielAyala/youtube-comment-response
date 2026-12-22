@@ -1,0 +1,23 @@
+# Registro de aprendizaje
+
+Conceptos técnicos del proyecto, en tres columnas: nombre, qué significa o para
+qué sirve, y estado (`Pendiente` / `Aprendido`). Se actualiza al cerrar pasos
+(`AGENTS.md` §7.12). Los estados son una propuesta del agente según lo
+trabajado; el usuario puede corregirlos. Evitar conceptos triviales, demasiado
+específicos o descripciones extensas.
+
+| Concepto | Descripción | Estado |
+|---|---|---|
+| OAuth 2.0 y refresh tokens | Autorización delegada a Google para actuar en nombre del dueño; el refresh token renueva el acceso sin repetir el consent flow (el nuestro dura 7 días por estar en modo Testing) | Aprendido |
+| API key vs. OAuth | La API key solo lee: por diseño de Google no puede escribir; OAuth acredita al dueño del canal para responder | Aprendido |
+| Fernet (cifrado simétrico) | Cifra los tokens OAuth guardados en la BD; sin la clave del `.env` no se pueden descifrar | Aprendido |
+| SQLAlchemy y ORM | Mapeo de tablas Python ↔ SQL: el esquema vive en `app/models.py` y se evita SQL crudo | Aprendido |
+| Alembic (migraciones) | Versiona los cambios del esquema de SQLite; un test impide que el modelo y las migraciones diverjan | Aprendido |
+| Concurrencia en SQLite | Transacciones y bloqueos (`SQLITE_BUSY`): con replay acotado, escrituras simultáneas no pierden dedup ni watermark | Aprendido |
+| TDD (RED → GREEN → REFACTOR) | El test se escribe primero y debe fallar por la razón esperada; solo entonces se implementa | Aprendido |
+| Inyección de dependencias y mocks | Inyectar los clientes externos (YouTube, Gemini) para poder testear sin llamadas reales a la red | Aprendido |
+| Límites de cuota y backoff (429) | Los proveedores limitan llamadas por período; el backoff espera y reintenta sin multiplicar costo (Fase 2.1) | Pendiente |
+| Prompt injection | Un comentario con instrucciones engañosas intenta manipular al modelo; se defiende delimitándolo como dato no confiable (Fase 2.5) | Pendiente |
+| Tokens firmados HMAC | Links de acción firmados con secreto, de un solo uso y con expiración, para que solo el dueño pueda publicar (Fase 3.2) | Pendiente |
+| Hashing de contraseñas (Argon2) | Guarda la contraseña admin solo como hash irreversible; verificarla compara en vez de recuperarla (Fase 3.3) | Pendiente |
+| Scheduler (APScheduler) | Ejecuta el ciclo de revisión cada 30–60 min dentro del proceso, con lock para evitar ciclos solapados (Fase 5.1) | Pendiente |

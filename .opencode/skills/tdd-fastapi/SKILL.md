@@ -289,6 +289,9 @@ Después de cada implementación, entregar un informe educativo:
 10. **Limitaciones:** ¿qué queda sin verificar o se podría mejorar?
 
 Usar ejemplos concretos de la implementación real. No limitarse a listar archivos.
+Si el reporte introduce conceptos nuevos relevantes, agregarlos al registro
+`docs/aprendizaje.md` (nombre, descripción breve, estado; el usuario puede
+corregir el estado).
 
 ---
 

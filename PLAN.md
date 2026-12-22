@@ -448,7 +448,7 @@ Referenciada en las Fases 3.2, 3.3, 4.1, 4.2 y 4.3.
 
 ## 15. Roadmap segmentado
 
-Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de aceptación, riesgos y demo. No se avanza sin checkpoint.
+Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de aceptación, riesgos y demo. No se avanza sin checkpoint. Al iniciar una fase nueva se da además la explicación de preparación (`AGENTS.md` §7, paso 0), que incluye las decisiones ya tomadas y las restricciones existentes; la implementación recién empieza con el visto bueno del usuario.
 
 ### Fase 0 — Preparación
 - [ ] **0.1 Cuentas y credenciales**
@@ -665,6 +665,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-20 | Desarrollo y testing contra un **segundo canal de YouTube** (cuenta dev): token `force-ssl` (leer y responder) autorizado solo contra el canal dev; lecturas por API key; el canal real se conecta recién al final con `YOUTUBE_CHANNEL_ID` + re-auth + checkpoint. DB del canal real respaldada como `data/app.db.bak-canal-real` |
 | 2026-12-21 | Separación dev/prod (paso 0.4): `APP_ENV` (`dev`/`prod`/`test`) se exporta **en el shell** y selecciona `.env.dev` / `.env.prod` (en `test` no se lee ningún archivo); `APP_ENV` ausente o desconocido **detiene el arranque** (`app/config.ConfigError`); DB separada desde el inicio (`data/dev.db` para dev, `data/app.db` para prod); `.env` queda obsoleto |
 | 2026-12-22 | Concurrencia SQLite (1.3, incs. 1–4, TDD): dedup y watermark atómicos con replay acotado por restricción identificada en el mensaje y validada contra el esquema (`EXPECTED_INGEST_CONFLICTS`); watermark con UPDATE condicional que nunca retrocede; `replay_on_lock()` ante `SQLITE_BUSY`/`SQLITE_LOCKED` detectados por `sqlite_errorcode` del driver (3 intentos, delay 0.2 s; como un `commit()` fallido envenena la sesión —`PendingRollbackError`— se hace rollback y se repite la operación local entera, nunca el commit y nunca llamadas a YouTube/Gemini/SMTP); `get_db()` con rollback explícito en el camino de excepción (incluye `GeneratorExit`) y `close()` siempre |
+| 2026-12-22 | Metodología de aprendizaje (aprobada por el usuario): explicación de preparación antes de cada fase nueva (con decisiones ya tomadas y restricciones; no reabrirlas sin justificación), decisiones técnicas importantes clasificadas como ya documentadas / pendientes / nuevas con aprobación antes de implementar, y registro de conceptos en `docs/aprendizaje.md` (`AGENTS.md` §7) |
 
 ---
 
