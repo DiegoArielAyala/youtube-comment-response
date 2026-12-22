@@ -165,6 +165,7 @@ Al cerrar:
 - Uvicorn solo en `127.0.0.1`; acceso vía Tailscale Serve.
 - Password admin con Argon2; sesión HttpOnly/Secure/SameSite; CSRF; rate limit; lockout.
 - Links de acción: HMAC-SHA256, comparación en tiempo constante, un solo uso, expiración, binding a `draft_id` + `action` + `channel_id`.
+- Abrir un enlace nunca publica: los links del email abren la página de revisión (`GET` solo muestra) y toda mutación es un `POST` con token de acción (PLAN §11.5).
 - `Referrer-Policy: no-referrer` en páginas con token.
 - Tokens OAuth cifrados con Fernet; clave en `.env.dev`/`.env.prod` (600).
 - Configuración por entorno: `APP_ENV` (shell) elige `.env.dev`/`.env.prod`; sin él la app no arranca. Tests con `APP_ENV=test` (sin archivo).
@@ -258,7 +259,7 @@ Crear al inicio de la fase correspondiente, no antes:
 | 2026-12-10 | Tailscale Serve privado |
 | 2026-12-10 | Admin único; sin registro de usuarios |
 | 2026-12-10 | Estilo desde historial + auto-versionado |
-| 2026-12-10 | Publicar 1 clic + deshacer 5 min |
+| 2026-12-21 | Publicar en 2 clics + deshacer 5 min: el link del email abre la página de revisión y solo un `POST` confirmado publica (PLAN §11.5) |
 | 2026-12-10 | Top-level + respuestas dirigidas al youtuber |
 | 2026-12-10 | Spam con IA corta; emoji-only local |
 | 2026-12-10 | Sin sugerencia de no responder |

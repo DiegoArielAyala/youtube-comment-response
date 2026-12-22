@@ -10,7 +10,7 @@
 
 ## 1. Resumen
 
-Aplicación que corre 24/7 en una VM **Oracle Cloud Always Free**, detecta comentarios nuevos en **todos los videos de un canal**, genera un borrador de respuesta con **Google Gemini (free tier)** imitando el estilo del youtuber, y envía **un email por comentario** con opciones de **publicar (1 clic + deshacer 5 min)**, **editar** y **no responder**. **Nada se publica sin una acción humana explícita.**
+Aplicación que corre 24/7 en una VM **Oracle Cloud Always Free**, detecta comentarios nuevos en **todos los videos de un canal**, genera un borrador de respuesta con **Google Gemini (free tier)** imitando el estilo del youtuber, y envía **un email por comentario** con opciones de **publicar (2 clics: el link abre la página de revisión y un `POST` confirmado publica; deshacer 5 min)**, **editar** y **no responder**. **Nada se publica sin una acción humana explícita.**
 
 El panel de revisión se expone de forma **privada mediante Tailscale Serve** (sin dominio, sin costo, sin puertos públicos).
 
@@ -29,7 +29,7 @@ El panel de revisión se expone de forma **privada mediante Tailscale Serve** (s
 | Auth | Admin único + capa de red + links firmados (sin registro de usuarios) |
 | Alcance | 1 canal, todos los videos, top-level + respuestas dirigidas al youtuber |
 | Estilo | Bootstrap desde historial + perfil versionado + auto-actualización por ediciones |
-| Publicación | 1 clic desde email + deshacer 5 minutos |
+| Publicación | 2 clics desde email (link → página de revisión → `POST` de confirmación, §11.5) + deshacer 5 minutos |
 | Backups | Oracle Object Storage + PC/NAS por Tailscale |
 | Reclaim de Oracle | Aceptado, con backups, healthcheck y runbook |
 | Costo | $0, sin billing en Google, sin upgrade en Oracle |
@@ -86,7 +86,7 @@ Guardar borrador + email (1 por comentario)
         │
         ▼
 Humano:
-  - Publicar (1 clic) → comments.insert → deshacer 5 min
+  - Publicar (2 clics: link → página de revisión → `POST` confirmado) → comments.insert → deshacer 5 min
   - Editar → página web → guardar/publicar
   - No responder → estado resolved (no vuelve)
         │
@@ -264,7 +264,7 @@ Una llamada a Gemini genera un JSON con:
 - Autor, título del video, texto del comentario, link al comentario.
 - Borrador completo, categoría, idioma y confianza.
 - Botones:
-  - **✅ Publicar** (1 clic + deshacer 5 min)
+  - **✅ Publicar** (abre la página de revisión; confirmar con `POST` — 2 clics, §11.5) + deshacer 5 min
   - **✏️ Editar** (abre el panel)
   - **🚫 No responder** (estado `resolved`)
 - Versión texto plano de respaldo.
@@ -272,14 +272,15 @@ Una llamada a Gemini genera un JSON con:
 ### 10.2 Links
 - Firmados con HMAC-SHA256: `draft_id | action | channel_id | exp | nonce`.
 - Un solo uso; expiración 72 h; hash guardado en DB.
-- Acciones mutantes por `POST`; el link del email puede publicar directo porque el panel es privado (Tailscale), con fallback a botón.
+- Acciones mutantes por `POST`; el link del email **no publica directo**: abre la página de revisión (§11.5) y la acción se ejecuta con el `POST` de confirmación. Sin JS, la página ofrece un botón que envía ese `POST`; el panel es privado vía Tailscale.
 - `Referrer-Policy: no-referrer` para no filtrar tokens.
 - Rate limiting y auditoría.
 
 ### 10.3 Publicación y deshacer
-- `GET /p/{token}` publica de inmediato (o muestra botón si no hay JS).
+- `GET /p/{token}` **solo muestra** la página de revisión (comentario, borrador y botón de confirmación); nunca publica (§11.5).
+- Publicar = `POST` de confirmación con el token de acción → reverificación de estado → `comments.insert`.
 - Página de resultado: texto publicado, link a YouTube, **"Deshacer (05:00)"**.
-- Undo = `comments.delete` + estado `pending` + auditoría.
+- Undo = `POST` → `comments.delete` + estado `pending` + auditoría (el `GET` solo muestra la página).
 - Si el token se reabre: muestra estado y undo mientras siga vigente.
 - Si falla la publicación: estado `failed`, error visible y alerta.
 
@@ -336,7 +337,7 @@ Antes del canal #2 o de una segunda persona:
 
 **Únicas escrituras permitidas (solo desde la Fase 4, nunca antes):**
 - `comments.insert`: publicar un borrador tras aprobación humana explícita (invariante 1).
-- `comments.delete`: únicamente como **undo de 5 minutos** de un comentario **publicado por este servicio**, accionado por el dueño del canal mediante el link firmado — el click del dueño **es** la confirmación. No existe borrado posterior, ni masivo, ni de comentarios ajenos, en ningún caso.
+- `comments.delete`: únicamente como **undo de 5 minutos** de un comentario **publicado por este servicio**, accionado por el dueño del canal mediante el link firmado — el link **solo abre la página de revisión** (§11.5) y la confirmación es el `POST` del dueño. No existe borrado posterior, ni masivo, ni de comentarios ajenos, en ningún caso.
 
 **Mecanismos (defensa en profundidad, todos obligatorios):**
 1. **Cuenta de desarrollo:** todo el desarrollo y testing corre contra un **canal de descarte** (`YOUTUBE_CHANNEL_ID` = canal dev, decisión 2026-12-20). El canal real no se conecta hasta que el servicio esté terminado; el cambio se hace con el procedimiento de abajo. El peor caso posible de un error o de un token filtrado es el canal dev.
@@ -353,6 +354,24 @@ Antes del canal #2 o de una segunda persona:
 4. Correr `APP_ENV=prod python -m app.cli authorize` con la cuenta real (token nuevo para el canal real).
 5. DB nueva o restaurada según corresponda + `python scripts/check_credentials.py`.
 6. **Checkpoint del usuario** antes de dejar de usar el canal dev.
+
+### 11.5 Abrir un enlace nunca publica (ver ≠ ejecutar)
+
+**Regla general obligatoria:** toda petición `GET` solo **muestra** información. Ninguna operación que modifique datos — publicar, eliminar (undo), aprobar, rechazar, resolver — se ejecuta jamás mediante `GET`.
+
+Condiciones:
+
+1. Los enlaces de aprobación incluidos en los emails no ejecutan ninguna acción que modifique estado mediante una petición `GET`.
+2. Abrir un enlace, incluso desde un escáner automático de seguridad de Gmail u otro cliente de correo, nunca publica, elimina ni aprueba una respuesta.
+3. La publicación requiere una **confirmación explícita del usuario** en una página de revisión.
+4. La acción definitiva se ejecuta mediante **`POST`**, protegido contra CSRF cuando corresponda y con validación del token de acción (firma, expiración, un solo uso, binding a `draft_id`/`action`/`channel_id`).
+5. El backend **reverifica** antes de ejecutar que la respuesta está en un estado publicable y que no fue publicada anteriormente.
+6. Dobles clics, reintentos y solicitudes concurrentes **no producen publicaciones duplicadas**.
+7. La misma separación entre visualizar y ejecutar aplica al **undo** y a cualquier otra operación que modifique datos.
+
+Referenciada en las Fases 3.2, 3.3, 4.1, 4.2 y 4.3.
+
+**Resolución (2026-12-21, aprobada por el usuario):** se adopta el flujo de 2 clics y se actualizan §1, §2, §4, §10.1, §10.2, §10.3, §11.4 y §20 (antes: el link del email publicaba directo por `GET`). `AGENTS.md` (§8, §14) y `README.md` reflejan la misma decisión.
 
 ---
 
@@ -410,16 +429,18 @@ Antes del canal #2 o de una segunda persona:
 - Retención: 7 diarios + 4 semanales.
 - **Restore probado** antes de considerar el sistema "en producción".
 - Incluir clave Fernet y secreto HMAC; sin ellos los backups no sirven.
+- Inventario de secretos, compatibilidad con la BD, procedimiento de restore y consecuencias de pérdida de claves: Fases 5.2 y 5.4.
 
 ### 14.4 Runbook de reclaim
 1. Detectar caída (healthcheck).
 2. Crear VM Always Free (misma home region, mismo hostname).
-3. Instalar dependencias y restaurar `app.db` + `.env.prod`.
-4. Instalar Tailscale con el mismo hostname; limpiar nodo viejo.
-5. Levantar systemd; verificar `/health`.
-6. Si el token OAuth falló, correr `authorize`.
-7. Verificar links de emails pendientes.
-8. Documentar el incidente.
+3. Instalar dependencias y restaurar `app.db` + `.env.prod` **del mismo backup** (§5.2).
+4. Verificar permisos 600 de `.env.prod` y que la app descifra los tokens OAuth (§5.4).
+5. Instalar Tailscale con el mismo hostname; limpiar nodo viejo.
+6. Levantar systemd; verificar `/health`.
+7. Si el token OAuth falló o no se descifra, correr `authorize`.
+8. Verificar links de emails pendientes.
+9. Documentar el incidente.
 
 **Objetivo:** recuperación < 1 h, costo $0.
 
@@ -490,10 +511,12 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
   - Aceptación: llega a Gmail con botones correctos.
 - [ ] **3.2 Links y rutas de acción**
   - Entregable: tokens HMAC, publicar/editar/rechazar/resolver/undo.
-  - Aceptación: links expiran, son de un solo uso y están auditados.
+  - Seguridad (§11.5): el link del email abre la página de revisión y no ejecuta nada por `GET`; toda mutación es `POST` con token de acción válido y revisión de estado.
+  - Aceptación: links expiran, son de un solo uso y están auditados; un `GET` sobre cualquier link de acción no publica, elimina ni aprueba.
 - [ ] **3.3 Panel + auth**
   - Entregable: panel, login admin, CSRF, rate limit.
-  - Aceptación: sin sesión no se accede; acciones protegidas.
+  - Seguridad (§11.5): las acciones del panel (publicar, undo, rechazar, resolver) se ejecutan por `POST` con CSRF + token; las vistas `GET` solo muestran estado.
+  - Aceptación: sin sesión no se accede; acciones protegidas; ningún `GET` del panel modifica datos.
 - [ ] **3.4 Tailscale Serve**
   - Entregable: acceso privado desde PC y celular.
   - Aceptación: link de email funciona desde el teléfono en la tailnet.
@@ -502,34 +525,51 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - [ ] **4.1 `comments.insert`**
   - Requisitos previos: `SCOPES` ya es `youtube.force-ssl` (autorizado contra el canal dev, §11.4); verificar que `authorize` corrió con la cuenta dev y agregar `comments.insert` al allowlist de `app/youtube_guard.py` (checkpoint aprobado).
   - Entregable: publicación, idempotencia, manejo de errores.
-  - Aceptación: responde correctamente; no duplica.
+  - Seguridad (§11.5): `comments.insert` solo después de confirmación explícita del usuario en la página de revisión, vía `POST`; el backend reverifica que el borrador está en estado publicable y que no se publicó antes.
+  - Aceptación: responde correctamente; no duplica; un `GET` (p. ej. escáner de Gmail) nunca dispara `comments.insert`, y dobles clics, reintentos o concurrencia no producen duplicados.
 - [ ] **4.2 Estados, auditoría y undo**
   - `comments.delete` se agrega al allowlist SOLO para el undo de 5 min de un comentario propio, confirmado por el dueño; ningún otro borrado es posible (PLAN §11.4).
+  - Seguridad (§11.5): el undo aplica ver ≠ ejecutar: la página de resultado solo muestra el estado y ofrece el botón; `comments.delete` se ejecuta solo por `POST` con token de acción válido dentro de la ventana de 5 min, con reverificación de estado.
   - Entregable: transiciones, `comments.delete`, auditoría, reintentos limitados.
-  - Aceptación: undo en < 5 min revierte y audita; `tests/test_youtube_guard.py` actualizado y en verde.
+  - Aceptación: undo en < 5 min revierte y audita; `tests/test_youtube_guard.py` actualizado y en verde; un `GET` nunca ejecuta `comments.delete`.
 - [ ] **4.3 E2E y abuso**
   - Entregable: prueba completa + casos de token inválido, doble clic, spam.
-  - Aceptación: ciclo completo sin efectos colaterales.
+  - Seguridad (§11.5): el E2E incluye la apertura de todos los links por `GET` (simulando un escáner de Gmail), dobles clic y solicitudes concurrentes.
+  - Aceptación: ciclo completo sin efectos colaterales; el `GET` del escáner no publica, elimina ni aprueba, y no hay publicaciones duplicadas.
 
 ### Fase 5 — Operación
 - [ ] **5.1 Scheduler y catch-up**
   - Entregable: APScheduler, lock, catch-up, botón manual.
   - Aceptación: corre solo y no se solapa.
 - [ ] **5.2 systemd, logs y backups**
-  - Entregable: servicio, logs, alertas, backups a dos destinos.
-  - Aceptación: sobrevive reinicios y se restaura en prueba.
+  - Entregable: servicio, logs, alertas, backups a dos destinos (BD **y** secretos).
+  - Inventario de secretos (§14.3): todo lo indispensable para que el servicio vuelva a funcionar tras un restore vive en `.env.prod` (permisos 600): `FERNET_KEY` (descifra los tokens OAuth cifrados de la BD), `HMAC_SECRET` (valida los tokens de acción firmados), `SESSION_SECRET`, `ADMIN_PASSWORD_HASH` (Fase 3.3), `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `YOUTUBE_API_KEY`, `GEMINI_API_KEY`, `GMAIL_USER`/`GMAIL_APP_PASSWORD`, `YOUTUBE_CHANNEL_ID` y la configuración de topes/intervalos de `app/config.py`. Hoy `.env.prod` está vacío a propósito (§21); el inventario aplica cuando se complete al final.
+  - Almacenamiento: `.env.prod` viaja cifrado en cada backup junto a `app.db` (§14.3). Los valores de estos secretos jamás se escriben en `PLAN.md`, logs, tickets ni destinos sin cifrar.
+  - Compatibilidad BD ↔ secretos: `app.db` y `.env.prod` se respaldan en la **misma corrida** y se restauran siempre como par; una BD sin sus claves correspondientes no es un restore válido, porque los tokens OAuth solo se descifran con la `FERNET_KEY` con la que se guardaron.
+  - **Pendiente de decisión:** mecanismo de cifrado de los backups y dónde vive su clave; política de rotación de `FERNET_KEY` (si rota, los backups antiguos de la BD quedan irrecuperables); cómo verificar en un restore que el par BD + secretos es de la misma generación.
+  - Aceptación: sobrevive reinicios y se restaura en prueba; la prueba de restore cubre el par BD + secretos con la verificación de descifrado (§5.4).
 - [ ] **5.3 Guard de costo y retención**
   - Entregable: kill switch, topes, limpieza/refresco 30 días.
   - Aceptación: simulación de exceso detiene llamadas; limpieza funciona.
 - [ ] **5.4 Runbook y cierre**
-  - Entregable: documentación operativa, restore probado, revisión final.
-  - Aceptación: otra persona podría operarlo siguiendo el runbook.
+  - Entregable: documentación operativa, restore probado (BD + secretos), revisión final.
+  - Procedimiento de recuperación (§14.4): el runbook documenta el restore de `app.db` + `.env.prod` desde el mismo backup, la verificación de permisos 600 y el arranque de la app antes de dar el servicio por recuperado.
+  - Prueba de restauración: después de recuperar BD y secretos, comprobar que la app **descifra los tokens OAuth** de la BD restaurada, que el login del panel funciona y que se validan tokens de acción. Verificación local, sin llamadas reales a YouTube/Gemini en tests automatizados; la comprobación completa puede ser manual con `scripts/check_credentials.py` (§5). Sin esta verificación, el restore no cuenta como probado.
+  - Pérdida de claves — qué queda irrecuperable (documentar en el runbook):
+    - `FERNET_KEY`: los tokens OAuth cifrados de esa BD no se pueden descifrar → la funcionalidad se recupera corriendo `authorize` (§14.4 paso 7); borradores, decisiones y perfiles de estilo (texto plano) no se afectan.
+    - `HMAC_SECRET`: los links de acción firmados dejan de ser válidos → los emails pendientes (72 h) quedan inutilizados.
+    - `SESSION_SECRET`: caducan las sesiones abiertas del panel → re-login.
+    - `ADMIN_PASSWORD_HASH`: no hay acceso al panel → regenerarlo desde `ADMIN_PASSWORD` (procedimiento a definir en la Fase 3.3).
+    - Secretos de terceros (`GEMINI_API_KEY`, `YOUTUBE_API_KEY`, `GMAIL_APP_PASSWORD`, `GOOGLE_CLIENT_SECRET`): se regeneran en sus consolas; sin pérdida de datos, solo funcionalidad hasta reponerlos.
+    - Clave de cifrado de los backups: todos los backups cifrados con ella quedan inutilizables (pérdida total de lo respaldado) — mecanismo y rotación pendientes de decisión (§5.2).
+  - Aceptación: otra persona podría operarlo siguiendo el runbook; el restore probado incluye la verificación de descifrado de tokens OAuth.
 
 ---
 
 ## 16. Criterios de aceptación globales
 
 - Ninguna publicación sin acción humana.
+- Abrir un enlace (`GET`) nunca publica, elimina ni aprueba; toda mutación exige `POST` con confirmación explícita (§11.5).
 - Cero escrituras en YouTube fuera de `comments.insert` (aprobación humana) y del undo de comentarios propios; el guard lo hace estructural y sus tests lo fijan.
 - Ningún gasto: sin billing, sin upgrade, sin APIs pagas.
 - Cero duplicados de respuesta.
@@ -537,7 +577,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - `resolved` no vuelve a aparecer.
 - Estilo reconocible en los borradores (evaluación humana).
 - Links seguros, de un solo uso y con expiración.
-- Backups restaurables.
+- Backups restaurables: BD + secretos como par, verificado con descifrado de tokens OAuth (Fases 5.2 y 5.4).
 - Recuperación < 1 h ante reclaim.
 - Logs y auditoría completos.
 
@@ -553,7 +593,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | Gemini 429 / cuota | Sin borradores | Topes, backoff, cola; reintento al día siguiente |
 | Prompt injection | Borrador malo | Delimitación, sin tools, aprobación humana |
 | Duplicados | Mala experiencia | `comment_id` único + chequeo de replies |
-| Link de email actuado por escáner | Publicación accidental | Tailscale privado + token + undo |
+| Link de email actuado por escáner | Publicación accidental | Tailscale privado + token + `GET` nunca muta (§11.5) + undo |
 | Gmail App Password | Sin emails | 2FA + verificación en Fase 0 |
 | Estilo pobre al inicio | Respuestas genéricas | Bootstrap + ediciones + perfil versionado |
 | Fuga de secretos | Abuso | `.env.dev`/`.env.prod` 600, cifrado, rotación, logs redactados |
@@ -603,7 +643,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-10 | Tailscale Serve (privado, gratis) |
 | 2026-12-10 | Admin único + red; sin registro de usuarios |
 | 2026-12-10 | Estilo desde historial + auto-versionado |
-| 2026-12-10 | Publicar 1 clic + deshacer 5 min |
+| 2026-12-21 | Publicar en 2 clics + deshacer 5 min: el link del email abre la página de revisión y solo un `POST` confirmado publica (§11.5) |
 | 2026-12-10 | Top-level + respuestas dirigidas al youtuber |
 | 2026-12-10 | Todos los comentarios generan email; spam con IA corta; emoji-only local |
 | 2026-12-10 | Sin sugerencia de "no responder"; el humano decide |
@@ -624,6 +664,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-18 | `youtube.readonly` no sirve para leer comentarios (403 `insufficientPermissions`: `commentThreads.list`/`comments.list` exigen `force-ssl` con OAuth). Lecturas por API key hasta Fase 4: no existe credencial escribible durante el desarrollo y se elimina la re-auth semanal hasta Fase 4 |
 | 2026-12-20 | Desarrollo y testing contra un **segundo canal de YouTube** (cuenta dev): token `force-ssl` (leer y responder) autorizado solo contra el canal dev; lecturas por API key; el canal real se conecta recién al final con `YOUTUBE_CHANNEL_ID` + re-auth + checkpoint. DB del canal real respaldada como `data/app.db.bak-canal-real` |
 | 2026-12-21 | Separación dev/prod (paso 0.4): `APP_ENV` (`dev`/`prod`/`test`) se exporta **en el shell** y selecciona `.env.dev` / `.env.prod` (en `test` no se lee ningún archivo); `APP_ENV` ausente o desconocido **detiene el arranque** (`app/config.ConfigError`); DB separada desde el inicio (`data/dev.db` para dev, `data/app.db` para prod); `.env` queda obsoleto |
+| 2026-12-22 | Concurrencia SQLite (1.3, incs. 1–4, TDD): dedup y watermark atómicos con replay acotado por restricción identificada en el mensaje y validada contra el esquema (`EXPECTED_INGEST_CONFLICTS`); watermark con UPDATE condicional que nunca retrocede; `replay_on_lock()` ante `SQLITE_BUSY`/`SQLITE_LOCKED` detectados por `sqlite_errorcode` del driver (3 intentos, delay 0.2 s; como un `commit()` fallido envenena la sesión —`PendingRollbackError`— se hace rollback y se repite la operación local entera, nunca el commit y nunca llamadas a YouTube/Gemini/SMTP); `get_db()` con rollback explícito en el camino de excepción (incluye `GeneratorExit`) y `close()` siempre |
 
 ---
 
@@ -632,7 +673,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 **Estado del roadmap al 2026-12-21** (verificado con `git log`, `pytest` y revisión de archivos):
 
 - **Cerradas:** 0.2, 0.3, 0.4 (+ paso B), 1.1, 1.2, 1.3 (commits `c7b4287`,
-  `cdf8bfa` + trabajo local del 0.4).
+  `cdf8bfa`, `a36b6ed` y `142c78c`).
 - **Abiertas:** 0.1 (cuenta Oracle Cloud), Fases 2, 3, 4 y 5 completas.
 
 **Pendientes de las fases ya cerradas:**
@@ -646,13 +687,18 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
   `.env.prod` sigue vacío a propósito: se completa recién al final (§11.4).
   Docs actualizadas al cambio `.env` → `.env.dev`/`.env.prod`: `README.md`,
   `AGENTS.md`, `Fase0.1.md` y `PLAN.md` (§13, §11.4, §14.3, §18, tabla de riesgos).
-- 1.3: las carreras de concurrencia detectadas en `app/pipeline.py` quedaron en
-  verde (7 tests de `tests/test_concurrency.py`) tras cambios en
-  `app/pipeline.py` y `app/db.py` (replay acotado de `IntegrityError` + watermark
-  con UPDATE condicional); ambos archivos quedan trackeados en este cierre.
+- 1.3: cerrado el 2026-12-22 en cuatro incrementos con TDD — 28 tests
+  (`tests/test_concurrency.py` 13 + `tests/test_db.py` 15), suite en 126 passed
+  y `ruff` limpio: escrituras concurrentes, dedup con replay acotado solo para
+  las restricciones de `EXPECTED_INGEST_CONFLICTS` validadas contra el esquema,
+  watermark con UPDATE condicional que nunca retrocede, replay acotado ante
+  `SQLITE_BUSY` (`app/db.replay_on_lock`, identificado por `sqlite_errorcode`)
+  y `get_db()` con rollback explícito en el camino de excepción. Commits:
+  `142c78c` (incs. 1–2) y `32dc74b` (incs. 3–4).
 - 1.x: comandos `python -m app.cli check` y `backfill --days N` documentados en
   §14.1 y `AGENTS.md §5` todavía no existen en `app/cli.py`.
-- Repo: 4 commits locales sin pushear al remoto (2 originales + este cierre).
+- Repo: todo pusheado a `origin/main` (2026-12-22): `a36b6ed`, `142c78c`,
+  `32dc74b` y el cierre de docs (PLAN/AGENTS/README).
 
 **Siguiente paso: Fase 2.1 — Wrapper Gemini** (cliente, guard `FREE_TIER_ONLY`,
 topes diarios y por ciclo, backoff 429, métricas). Aceptación de 2.1: no arranca

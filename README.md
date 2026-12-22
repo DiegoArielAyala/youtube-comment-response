@@ -5,7 +5,8 @@ Human-in-the-loop assistant for YouTube comments:
 - Detects new comments on all videos of one channel.
 - Drafts replies with Gemini, imitating the channel owner's style.
 - Emails each draft with **Publish**, **Edit**, and **Don't reply** actions.
-- Publishes only after explicit human approval (1-click + 5-minute undo).
+- Publishes only after explicit human approval (2-step: the email link opens
+  the review page, then a confirming POST; 5-minute undo).
 
 Runs on Oracle Cloud Always Free, with the review panel exposed privately through
 Tailscale Serve. Target cost: **$0**.
@@ -124,6 +125,9 @@ uv run ruff check .
 - Never enable billing in Google Cloud/Gemini.
 - Never upgrade Oracle to Pay As You Go.
 - Never publish a comment without human approval.
+- Opening a link never publishes: email links only open the review page
+  (`GET` never mutates); the mutation is a confirming POST with an action
+  token (plan §11.5).
 - Keep `FREE_TIER_ONLY=true`.
 - Secrets live only in `.env.dev` / `.env.prod` (mode 600) and backups — never
   in the repo, the logs, or the chat.
