@@ -16,7 +16,9 @@ específicos o descripciones extensas.
 | Concurrencia en SQLite | Transacciones y bloqueos (`SQLITE_BUSY`): con replay acotado, escrituras simultáneas no pierden dedup ni watermark | Aprendido |
 | TDD (RED → GREEN → REFACTOR) | El test se escribe primero y debe fallar por la razón esperada; solo entonces se implementa | Aprendido |
 | Inyección de dependencias y mocks | Inyectar los clientes externos (YouTube, Gemini) para poder testear sin llamadas reales a la red | Aprendido |
-| Límites de cuota y backoff (429) | Los proveedores limitan llamadas por período; el backoff espera y reintenta sin multiplicar costo (Fase 2.1) | Pendiente |
+| Límites de cuota y backoff (429) | Los proveedores limitan llamadas por período; el backoff espera y reintenta sin multiplicar costo (Fase 2.1) | Aprendido |
+| Lifespan de FastAPI | Hook de arranque/apagado de la app; ahí vive el guard que impide arrancar con `FREE_TIER_ONLY=false` (Fase 2.1) | Aprendido |
+| Protocol de typing | Contrato estructural sin herencia: el wrapper acepta cualquier objeto con `generate(...)`, típico del inyección de dependencias (Fase 2.1) | Aprendido |
 | Prompt injection | Un comentario con instrucciones engañosas intenta manipular al modelo; se defiende delimitándolo como dato no confiable (Fase 2.5) | Pendiente |
 | Tokens firmados HMAC | Links de acción firmados con secreto, de un solo uso y con expiración, para que solo el dueño pueda publicar (Fase 3.2) | Pendiente |
 | Hashing de contraseñas (Argon2) | Guarda la contraseña admin solo como hash irreversible; verificarla compara en vez de recuperarla (Fase 3.3) | Pendiente |

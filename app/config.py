@@ -100,6 +100,7 @@ class Settings(BaseSettings):
     ai_max_calls_per_run: int = 5
     ai_max_input_chars: int = 1500
     ai_max_output_tokens: int = 300
+    ai_backoff_seconds: float = 2.0
     scheduler_interval_minutes: int = 30
     undo_window_minutes: int = 5
 

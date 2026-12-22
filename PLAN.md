@@ -489,7 +489,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
   - Aceptación: no duplica ni reprocesa; tests con fixtures.
 
 ### Fase 2 — IA y estilo
-- [ ] **2.1 Wrapper Gemini**
+- [x] **2.1 Wrapper Gemini**
   - Entregable: cliente, guard free tier, topes, backoff 429, métricas.
   - Aceptación: no arranca sin `FREE_TIER_ONLY=true`; respeta topes.
 - [ ] **2.2 Bootstrap de estilo**
@@ -665,6 +665,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-20 | Desarrollo y testing contra un **segundo canal de YouTube** (cuenta dev): token `force-ssl` (leer y responder) autorizado solo contra el canal dev; lecturas por API key; el canal real se conecta recién al final con `YOUTUBE_CHANNEL_ID` + re-auth + checkpoint. DB del canal real respaldada como `data/app.db.bak-canal-real` |
 | 2026-12-21 | Separación dev/prod (paso 0.4): `APP_ENV` (`dev`/`prod`/`test`) se exporta **en el shell** y selecciona `.env.dev` / `.env.prod` (en `test` no se lee ningún archivo); `APP_ENV` ausente o desconocido **detiene el arranque** (`app/config.ConfigError`); DB separada desde el inicio (`data/dev.db` para dev, `data/app.db` para prod); `.env` queda obsoleto |
 | 2026-12-22 | Concurrencia SQLite (1.3, incs. 1–4, TDD): dedup y watermark atómicos con replay acotado por restricción identificada en el mensaje y validada contra el esquema (`EXPECTED_INGEST_CONFLICTS`); watermark con UPDATE condicional que nunca retrocede; `replay_on_lock()` ante `SQLITE_BUSY`/`SQLITE_LOCKED` detectados por `sqlite_errorcode` del driver (3 intentos, delay 0.2 s; como un `commit()` fallido envenena la sesión —`PendingRollbackError`— se hace rollback y se repite la operación local entera, nunca el commit y nunca llamadas a YouTube/Gemini/SMTP); `get_db()` con rollback explícito en el camino de excepción (incluye `GeneratorExit`) y `close()` siempre |
+| 2026-12-22 | Wrapper Gemini (2.1, decisiones 1A/2A aprobadas): guard `FREE_TIER_ONLY` en el lifespan de FastAPI (la app no arranca en false); topes diarios derivados de `SUM(runs.ai_calls)` del día UTC y tope por ciclo desde `run.ai_calls`; contador de intentos con `commit` propio antes de cada llamada (sobrevive el rollback del caller; nunca se subestima gasto); 1 reintento ante 429 con `AI_BACKOFF_SECONDS=2.0` re-chequeando topes antes de cada intento; `GeminiGenerator` adapta `google-genai` (`APIError.code` → `GeneratorError.status_code`), modelo siempre desde settings sin fallback |
 | 2026-12-22 | Metodología de aprendizaje (aprobada por el usuario): explicación de preparación antes de cada fase nueva (con decisiones ya tomadas y restricciones; no reabrirlas sin justificación), decisiones técnicas importantes clasificadas como ya documentadas / pendientes / nuevas con aprobación antes de implementar, y registro de conceptos en `docs/aprendizaje.md` (`AGENTS.md` §7) |
 
 ---
@@ -674,8 +675,8 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 **Estado del roadmap al 2026-12-21** (verificado con `git log`, `pytest` y revisión de archivos):
 
 - **Cerradas:** 0.2, 0.3, 0.4 (+ paso B), 1.1, 1.2, 1.3 (commits `c7b4287`,
-  `cdf8bfa`, `a36b6ed` y `142c78c`).
-- **Abiertas:** 0.1 (cuenta Oracle Cloud), Fases 2, 3, 4 y 5 completas.
+  `cdf8bfa`, `a36b6ed` y `142c78c`) y 2.1 (2026-12-22, aprobada por el usuario).
+- **Abiertas:** 0.1 (cuenta Oracle Cloud), Fases 2 (desde 2.2), 3, 4 y 5.
 
 **Pendientes de las fases ya cerradas:**
 - 0.1: cuenta Oracle Cloud + VM + bucket + clave SSH (§19). La API key de
@@ -701,11 +702,10 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - Repo: todo pusheado a `origin/main` (2026-12-22): `a36b6ed`, `142c78c`,
   `32dc74b` y el cierre de docs (PLAN/AGENTS/README).
 
-**Siguiente paso: Fase 2.1 — Wrapper Gemini** (cliente, guard `FREE_TIER_ONLY`,
-topes diarios y por ciclo, backoff 429, métricas). Aceptación de 2.1: no arranca
-sin `FREE_TIER_ONLY=true` y respeta los topes.
+**Siguiente paso: Fase 2.2 — Bootstrap de estilo** (extracción de respuestas
+históricas + perfil v1; aceptación: perfil legible, editable y versionado).
 
-1. Releer 2.1 y acordar objetivo, entradas, criterio de aceptación y riesgos (AGENTS.md §7).
+1. Releer 2.2 y acordar objetivo, entradas, criterio de aceptación y riesgos (AGENTS.md §7).
 2. Implementar el cambio más pequeño que cumpla el criterio, con tests y mocks (sin llamadas reales).
 3. Cerrar con `pytest -q`, `ruff check .`, demo, checkbox + registro de decisiones y **checkpoint del usuario**.
 
