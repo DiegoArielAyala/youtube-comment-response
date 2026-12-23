@@ -104,6 +104,10 @@ class Settings(BaseSettings):
     scheduler_interval_minutes: int = 30
     undo_window_minutes: int = 5
     style_bootstrap_max_examples: int = 200
+    style_fewshot_examples: int = 8
+    # Emoji-only fallbacks (plan §9): palette first, then these settings.
+    default_emoji_reply: str = ""
+    emoji_only_fallback: str = ""
 
     @classmethod
     def settings_customise_sources(

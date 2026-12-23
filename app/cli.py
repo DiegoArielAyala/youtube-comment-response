@@ -16,12 +16,16 @@ import webbrowser
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import oauth
-from app.ai import AIClient, GeminiGenerator
+from app.ai import AIClient, AiError, GeminiGenerator
 from app.config import Settings, get_settings
 from app.db import SessionLocal
+from app.enums import CommentStatus
+from app.generate import GenerationError, generate_draft
+from app.models import Comment
 from app.style import StyleError, build_profile
 from app.youtube import YouTubeClient, build_service
 
@@ -163,6 +167,65 @@ def cmd_style_bootstrap(
     return 0
 
 
+def cmd_draft(
+    *,
+    limit: int = 10,
+    comment_id: str | None = None,
+    session: Session | None = None,
+    settings: Settings | None = None,
+    client: AIClient | None = None,
+) -> int:
+    """Generate drafts for pending comments (plan §8.3; step 2.3).
+
+    One budgeted model call per comment, each inside its own Run, so the
+    per-cycle cap never blocks a batch; the daily cap still applies. The
+    client is injected in tests; production builds the budgeted ``AIClient``
+    over the real Gemini generator, so every call counts against the caps.
+    """
+    settings = settings or get_settings()
+    if not settings.youtube_channel_id:
+        print("YOUTUBE_CHANNEL_ID is missing from .env", file=sys.stderr)
+        return 1
+
+    own_session = session is None
+    session = session or SessionLocal()
+    try:
+        if client is None:
+            client = AIClient(settings, GeminiGenerator.from_settings(settings))
+        statement = (
+            select(Comment)
+            .where(
+                Comment.channel_id == settings.youtube_channel_id,
+                Comment.status == CommentStatus.NEW,
+            )
+            .order_by(Comment.published_at.desc())
+        )
+        if comment_id:
+            statement = statement.where(Comment.comment_id == comment_id)
+        comments = session.scalars(statement.limit(limit)).all()
+        if not comments:
+            print("no hay comentarios nuevos")
+            return 0
+        for comment in comments:
+            draft = generate_draft(
+                session,
+                settings,
+                client,
+                channel_id=settings.youtube_channel_id,
+                comment=comment,
+            )
+            summary = " ".join(comment.text.split())[:COMMENT_TEXT_LIMIT]
+            print(f"[{draft.category}] {comment.author_name}: {summary}")
+            print(f"    -> {draft.text_original} (confianza={draft.confidence})")
+    except (GenerationError, AiError, ValueError) as exc:
+        print(f"generación falló: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if own_session:
+            session.close()
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m app.cli", description="YouTube Comment Responder CLI"
@@ -178,6 +241,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "style-bootstrap",
         help="extract style history and generate the style profile v1",
     )
+    draft_parser = subparsers.add_parser(
+        "draft", help="generate drafts for pending comments"
+    )
+    draft_parser.add_argument(
+        "--limit", type=int, default=10, help="maximum number of comments to draft"
+    )
+    draft_parser.add_argument(
+        "--comment-id", help="draft only this comment id (must be new)"
+    )
     try:
         args = parser.parse_args(list(argv) if argv is not None else None)
     except SystemExit as exc:  # argparse exits with 2 on bad input
@@ -187,6 +259,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_authorize(limit=args.limit)
     if args.command == "style-bootstrap":
         return cmd_style_bootstrap()
+    if args.command == "draft":
+        return cmd_draft(limit=args.limit, comment_id=args.comment_id)
     return 2
 
 
