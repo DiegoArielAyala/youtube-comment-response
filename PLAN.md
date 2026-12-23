@@ -679,8 +679,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 **Estado del roadmap al 2026-12-21** (verificado con `git log`, `pytest` y revisión de archivos):
 
 - **Cerradas:** 0.2, 0.3, 0.4 (+ paso B), 1.1, 1.2, 1.3 (commits `c7b4287`,
-  `cdf8bfa`, `a36b6ed` y `142c78c`), 2.1 (commit `1c0d8b9`) y 2.2
-  (2026-12-22, pendiente de commit).
+  `cdf8bfa`, `a36b6ed` y `142c78c`), 2.1 (`1c0d8b9`) y 2.2 (`b6cb4d0`).
 - **Abiertas:** 0.1 (cuenta Oracle Cloud), Fases 2 (desde 2.3), 3, 4 y 5.
 
 **Pendientes de las fases ya cerradas:**
@@ -704,8 +703,8 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
   `142c78c` (incs. 1–2) y `32dc74b` (incs. 3–4).
 - 1.x: comandos `python -m app.cli check` y `backfill --days N` documentados en
   §14.1 y `AGENTS.md §5` todavía no existen en `app/cli.py`.
-- Repo: todo pusheado a `origin/main` (2026-12-22): `a36b6ed`, `142c78c`,
-  `32dc74b` y el cierre de docs (PLAN/AGENTS/README).
+- Repo: todo pusheado a `origin/main` (2026-12-23): cierres de las fases 0.4,
+  1.3, 2.1 (`1c0d8b9`) y 2.2 (`b6cb4d0`).
 
 **Siguiente paso: Fase 2.3 — Generación** (prompt, esquema JSON, few-shot,
 categorías; aceptación: borradores coherentes con el estilo en 10 casos de
