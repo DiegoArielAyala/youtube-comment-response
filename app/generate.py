@@ -31,6 +31,16 @@ PROMPT_VERSION = "v1"
 # Emoji-only drafts are produced locally: no model, no prompt (plan §9).
 LOCAL_MARKER = "local"
 
+# Injection hardening (plan §11.2): even a model that obeyed an injected
+# instruction cannot hand back an absurd reply or a runaway language code;
+# the caps live server-side, next to the schema that enforces them.
+MAX_REPLY_CHARS = 1000
+MAX_LANGUAGE_CHARS = 16
+# Unicode categories dropped from the comment: Cc = control (NUL, BEL...),
+# Cf = format (zero-width, bidi overrides), Co/Cs = private use/surrogates.
+# "\n" survives: real comments use line breaks.
+_UNTRUSTED_CATEGORIES = frozenset({"Cc", "Cf", "Co", "Cs"})
+
 # Plan §8.3: fixed instructions; the model never receives user instructions.
 GENERATION_PROMPT = """\
 Eres el youtuber respondiendo a un comentario de tu canal, en tu estilo habitual.
@@ -119,8 +129,8 @@ class ReplySchema(BaseModel):
     """Shape of the reply JSON the model must return (plan §8.3)."""
 
     categoria: Literal["normal", "question", "spam"]
-    respuesta: str = Field(min_length=1)
-    idioma: str
+    respuesta: str = Field(min_length=1, max_length=MAX_REPLY_CHARS)
+    idioma: str = Field(min_length=1, max_length=MAX_LANGUAGE_CHARS)
     longitud: Literal["short", "medium", "long"]
     confianza: float = Field(ge=0.0, le=1.0)
 
@@ -134,6 +144,23 @@ def is_emoji_only(text: str) -> bool:
         unicodedata.category(char) in _EMOJI_CATEGORIES or char in _EMOJI_JOINERS
         for char in body
     )
+
+
+def _sanitize_comment(text: str) -> str:
+    """Neutralize the one untrusted input before it enters the prompt.
+
+    Escaping every "<" kills any tag the comment could open or close (a
+    stray "</comentario>" must not end the section), and dropping the
+    control/format categories removes zero-width and bidi tricks (plan
+    §11.2). Applied before truncation so the char budget measures the
+    sanitized text the model will actually see.
+    """
+    kept = "".join(
+        char
+        for char in text
+        if char == "\n" or unicodedata.category(char) not in _UNTRUSTED_CATEGORIES
+    )
+    return kept.replace("<", "&lt;")
 
 
 def build_prompt(
@@ -159,7 +186,7 @@ def build_prompt(
             f"of {len(skeleton)} chars"
         )
 
-    comment = comment_text.strip()[: room // 2]
+    comment = _sanitize_comment(comment_text).strip()[: room // 2]
     profile_str = _compact_profile(profile_json)
     profile_room = room - len(comment)
     if len(profile_str) > profile_room:

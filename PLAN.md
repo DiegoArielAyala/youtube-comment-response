@@ -522,9 +522,16 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
     `revert_profile()` reactiva la versión anterior sin llamadas (B1);
     los ejemplos `edited` van primero en el few-shot; CLI `style-refresh` y
     `style-revert`. 22 tests nuevos, suite 218 passed, `ruff` limpio.
-- [ ] **2.5 Prompt injection**
+- [x] **2.5 Prompt injection**
   - Entregable: delimitación, instrucciones defensivas, validación de esquema.
   - Aceptación: comentarios maliciosos no alteran estructura ni comportamiento.
+  - Cerrado 2026-12-23 (pendiente de checkpoint): sanitización del comentario
+    en `build_prompt()` — `<` escapado a `&lt;` (nadie cierra/abre secciones
+    desde el comentario) y categorías Unicode `Cc/Cf/Co/Cs` eliminadas salvo
+    `\n` (cero ancho, bidi, NUL); `ReplySchema` con topes `respuesta ≤ 1000`
+    y `idioma ≤ 16` (decisión 2026-12-23); 10 tests adversariales en
+    `tests/test_injection.py` (estructura, sanitización, esquema y flujo
+    completo con fake); suite 228 passed, `ruff` limpio.
 
 ### Fase 3 — Email y revisión
 - [ ] **3.1 Gmail SMTP**
@@ -690,6 +697,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-22 | Bootstrap de estilo (2.2; decisiones del usuario 2026-12-22): ejemplos extraídos de `comments` — solo replies propias, más recientes primero, tope `STYLE_BOOTSTRAP_MAX_EXAMPLES=200`, idempotente (opción A); edición del perfil diferida al panel de la 3.3 (opción B); mínimo `MIN_STYLE_EXAMPLES=10` o error claro (§8.1); perfil v1 con prompt fijo §8.2, JSON validado con Pydantic y guardado versionado (regenerar crea v2 y desactiva v1 en la misma transacción); la llamada va por `AIClient` con su propio `Run` (cuenta en los topes); comando `python -m app.cli style-bootstrap` |
 | 2026-12-22 | Metodología de aprendizaje (aprobada por el usuario): explicación de preparación antes de cada fase nueva (con decisiones ya tomadas y restricciones; no reabrirlas sin justificación), decisiones técnicas importantes clasificadas como ya documentadas / pendientes / nuevas con aprobación antes de implementar, y registro de conceptos en `docs/aprendizaje.md` (`AGENTS.md` §7) |
 | 2026-12-23 | Feedback loop (2.4; decisiones A1/B1/C aprobadas): `record_edit()` en `app/style.py` (función de servicio llamada luego por el panel de la 3.3; guarda `text_edited` + `style_examples.source=edited` + `AuditLog`, rechaza edits vacíos o sin cambios); refresh con 1 llamada al llegar a 10 ediciones o 7 días (`STYLE_REFRESH_EDITS`/`STYLE_REFRESH_DAYS`), **solo si hay ediciones nuevas desde la versión más reciente** —medir desde la versión activa re-contaría las ediciones ya aprendidas tras un revert y oscilaría—; `source=EDITS` en la versión nueva; revert = reactivar la versión anterior (B1, cero llamadas); ejemplos `edited` con prioridad en el few-shot; CLI `style-refresh` y `style-revert` |
+| 2026-12-23 | Prompt injection (2.5; decisiones 1 y 2 aprobadas): sanitización del comentario en `build_prompt()` — escapar `<` como `&lt;` (neutraliza cualquier etiqueta con la que el comentario intente abrir/cerrar secciones) y eliminar categorías Unicode `Cc/Cf/Co/Cs` salvo `\n` (caracteres de control, cero ancho y bidi), antes del truncado para que el presupuesto mida el texto saneado; `ReplySchema` con topes `respuesta ≤ 1000` y `idioma ≤ 16` como red delante de un modelo manipulado; demo de aceptación de 2.3 diferida por saturación de Gemini (503/timeout) |
 | 2026-12-23 | Cadena de modelos free-tier (2.3, decisión del usuario: "fallback + demo", Flash primero y Lite de respaldo): `GEMINI_MODELS` (lista ordenada, formato comma-separated en `.env` vía `NoDecode` + validador; vacío = error al arrancar) reemplaza a `GEMINI_MODEL`; `AIClient` recorre la cadena — 429 reintenta una vez en el mismo modelo (§7.2) y luego pasa al siguiente, cualquier otro error pasa al siguiente de una; **cada intento se contabiliza antes de llamarse** (topes diario/ciclo siguen cortando el fallback); `GenerationResult.model` y `Draft.model` guardan el modelo que respondió; `check_credentials.py` prueba la cadena entera; solo modelos free (billing nunca se activa → un id de pago respondería 403, §13) |
 | 2026-12-23 | Primer run real de 2.3 (hallazgos corregidos con aprobación): `AI_MAX_OUTPUT_TOKENS` 300→500 porque el perfil de estilo mide ~373 tokens y con 300 se truncaba (`finish_reason=MAX_TOKENS`, JSON roto); `StyleProfileSchema.punctuation` acepta dict y lo coerciona a texto (`"; ".join`) porque el modelo real devuelve estructura donde el prompt pide "rasgos de puntuación"; la demo corrió después: 10/10 categorías, perfil v1 activo |
 
