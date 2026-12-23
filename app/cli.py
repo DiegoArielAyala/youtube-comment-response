@@ -1,13 +1,16 @@
 """Command line entry points (plan §14.1).
 
-``python -m app.cli authorize`` runs the OAuth flow in a browser, stores the
-tokens encrypted and then lists recent comments through the read-only API key
-service (phase 1.1 acceptance criterion; plan §7.1 and §11.4).
+- ``python -m app.cli authorize`` runs the OAuth flow in a browser, stores the
+  tokens encrypted and then lists recent comments through the read-only API
+  key service (phase 1.1 acceptance criterion; plan §7.1 and §11.4).
+- ``python -m app.cli style-bootstrap`` extracts the youtuber's reply history
+  and generates the versioned style profile v1 (phase 2.2; plan §8.1–§8.2).
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import webbrowser
 from collections.abc import Callable, Sequence
@@ -16,8 +19,10 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app import oauth
+from app.ai import AIClient, GeminiGenerator
 from app.config import Settings, get_settings
 from app.db import SessionLocal
+from app.style import StyleError, build_profile
 from app.youtube import YouTubeClient, build_service
 
 COMMENT_TEXT_LIMIT = 120
@@ -121,6 +126,43 @@ def _print_comments(threads: list[dict[str, Any]], limit: int) -> None:
         print(f"... y {len(threads) - limit} mas (usa --limit para ver mas)")
 
 
+def cmd_style_bootstrap(
+    *,
+    session: Session | None = None,
+    settings: Settings | None = None,
+    client: AIClient | None = None,
+) -> int:
+    """Extract style history, generate the profile and print it (plan §8.1–§8.2).
+
+    The client is injected in tests; production builds the budgeted
+    ``AIClient`` over the real Gemini generator, so this command counts
+    against the free-tier caps like any other call.
+    """
+    settings = settings or get_settings()
+    if not settings.youtube_channel_id:
+        print("YOUTUBE_CHANNEL_ID is missing from .env", file=sys.stderr)
+        return 1
+
+    own_session = session is None
+    session = session or SessionLocal()
+    try:
+        if client is None:
+            client = AIClient(settings, GeminiGenerator.from_settings(settings))
+        profile = build_profile(
+            session, settings, client, channel_id=settings.youtube_channel_id
+        )
+    except (StyleError, ValueError) as exc:
+        print(f"style bootstrap failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if own_session:
+            session.close()
+
+    print(json.dumps(profile.profile_json, ensure_ascii=False, indent=2))
+    print(f"profile v{profile.version} active (source={profile.source})")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m app.cli", description="YouTube Comment Responder CLI"
@@ -132,6 +174,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     authorize_parser.add_argument(
         "--limit", type=int, default=5, help="how many recent comments to list"
     )
+    subparsers.add_parser(
+        "style-bootstrap",
+        help="extract style history and generate the style profile v1",
+    )
     try:
         args = parser.parse_args(list(argv) if argv is not None else None)
     except SystemExit as exc:  # argparse exits with 2 on bad input
@@ -139,6 +185,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "authorize":
         return cmd_authorize(limit=args.limit)
+    if args.command == "style-bootstrap":
+        return cmd_style_bootstrap()
     return 2
 
 

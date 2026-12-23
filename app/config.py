@@ -103,6 +103,7 @@ class Settings(BaseSettings):
     ai_backoff_seconds: float = 2.0
     scheduler_interval_minutes: int = 30
     undo_window_minutes: int = 5
+    style_bootstrap_max_examples: int = 200
 
     @classmethod
     def settings_customise_sources(

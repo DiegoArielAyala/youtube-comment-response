@@ -19,6 +19,10 @@ específicos o descripciones extensas.
 | Límites de cuota y backoff (429) | Los proveedores limitan llamadas por período; el backoff espera y reintenta sin multiplicar costo (Fase 2.1) | Aprendido |
 | Lifespan de FastAPI | Hook de arranque/apagado de la app; ahí vive el guard que impide arrancar con `FREE_TIER_ONLY=false` (Fase 2.1) | Aprendido |
 | Protocol de typing | Contrato estructural sin herencia: el wrapper acepta cualquier objeto con `generate(...)`, típico del inyección de dependencias (Fase 2.1) | Aprendido |
+| Bootstrap / cold start | De dónde sale el conocimiento del estilo antes de tener feedback de ediciones: respuestas históricas + un primer perfil (Fase 2.2) | Aprendido |
+| Few-shot (ejemplos en el prompt) | Instrucciones fijas + ejemplos reales delimitados como datos para que el modelo imite un estilo concreto (Fases 2.2–2.3) | Aprendido |
+| Esquema de salida validado | La respuesta del modelo es JSON que se valida contra un esquema (Pydantic) antes de confiar en ella (Fase 2.2) | Aprendido |
+| Versionado de artefactos de IA | El perfil es inmutable por versión: regenerar crea v2, desactiva v1 y permite revertir (Fases 2.2–2.4) | Aprendido |
 | Prompt injection | Un comentario con instrucciones engañosas intenta manipular al modelo; se defiende delimitándolo como dato no confiable (Fase 2.5) | Pendiente |
 | Tokens firmados HMAC | Links de acción firmados con secreto, de un solo uso y con expiración, para que solo el dueño pueda publicar (Fase 3.2) | Pendiente |
 | Hashing de contraseñas (Argon2) | Guarda la contraseña admin solo como hash irreversible; verificarla compara en vez de recuperarla (Fase 3.3) | Pendiente |

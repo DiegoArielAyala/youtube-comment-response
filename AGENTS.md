@@ -107,6 +107,9 @@ APP_ENV=dev python -m app.cli authorize
 APP_ENV=dev python -m app.cli check
 APP_ENV=dev python -m app.cli backfill --days 7
 
+# Bootstrap de estilo (extrae historial y genera el perfil v1)
+APP_ENV=dev python -m app.cli style-bootstrap
+
 # Verificación de credenciales (1 lectura YouTube + 1 Gemini + login SMTP)
 APP_ENV=dev python scripts/check_credentials.py
 
