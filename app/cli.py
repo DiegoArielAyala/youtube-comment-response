@@ -26,7 +26,12 @@ from app.db import SessionLocal
 from app.enums import CommentStatus
 from app.generate import GenerationError, generate_draft
 from app.models import Comment
-from app.style import StyleError, build_profile
+from app.style import (
+    StyleError,
+    build_profile,
+    refresh_profile_if_due,
+    revert_profile,
+)
 from app.youtube import YouTubeClient, build_service
 
 COMMENT_TEXT_LIMIT = 120
@@ -226,6 +231,71 @@ def cmd_draft(
     return 0
 
 
+def cmd_style_refresh(
+    *,
+    session: Session | None = None,
+    settings: Settings | None = None,
+    client: AIClient | None = None,
+) -> int:
+    """Refresh the style profile when the feedback loop is due (plan §8.4).
+
+    One budgeted model call when due (counts against the free-tier caps),
+    zero when there is nothing new to learn. The scheduler (step 5.1) will
+    call this; until then it runs on demand.
+    """
+    settings = settings or get_settings()
+    if not settings.youtube_channel_id:
+        print("YOUTUBE_CHANNEL_ID is missing from .env", file=sys.stderr)
+        return 1
+
+    own_session = session is None
+    session = session or SessionLocal()
+    try:
+        if client is None:
+            client = AIClient(settings, GeminiGenerator.from_settings(settings))
+        profile = refresh_profile_if_due(
+            session, settings, client, channel_id=settings.youtube_channel_id
+        )
+    except (StyleError, AiError, ValueError) as exc:
+        print(f"style refresh falló: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if own_session:
+            session.close()
+
+    if profile is None:
+        print("sin cambios: el perfil de estilo sigue vigente")
+    else:
+        print(f"perfil de estilo actualizado: v{profile.version} (source={profile.source})")
+    return 0
+
+
+def cmd_style_revert(
+    *,
+    session: Session | None = None,
+    settings: Settings | None = None,
+) -> int:
+    """Reactivate the previous style profile version (plan §8.4, decision B1)."""
+    settings = settings or get_settings()
+    if not settings.youtube_channel_id:
+        print("YOUTUBE_CHANNEL_ID is missing from .env", file=sys.stderr)
+        return 1
+
+    own_session = session is None
+    session = session or SessionLocal()
+    try:
+        profile = revert_profile(session, channel_id=settings.youtube_channel_id)
+    except StyleError as exc:
+        print(f"style revert falló: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if own_session:
+            session.close()
+
+    print(f"perfil de estilo restaurado: v{profile.version} (source={profile.source})")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m app.cli", description="YouTube Comment Responder CLI"
@@ -250,6 +320,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     draft_parser.add_argument(
         "--comment-id", help="draft only this comment id (must be new)"
     )
+    subparsers.add_parser(
+        "style-refresh",
+        help="refresh the style profile when the edit feedback loop is due",
+    )
+    subparsers.add_parser(
+        "style-revert",
+        help="reactivate the previous style profile version",
+    )
     try:
         args = parser.parse_args(list(argv) if argv is not None else None)
     except SystemExit as exc:  # argparse exits with 2 on bad input
@@ -261,6 +339,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_style_bootstrap()
     if args.command == "draft":
         return cmd_draft(limit=args.limit, comment_id=args.comment_id)
+    if args.command == "style-refresh":
+        return cmd_style_refresh()
+    if args.command == "style-revert":
+        return cmd_style_revert()
     return 2
 
 

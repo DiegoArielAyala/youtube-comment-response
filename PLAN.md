@@ -501,9 +501,16 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - [ ] **2.3 Generación**
   - Entregable: prompt, esquema JSON, few-shot, categorías.
   - Aceptación: borradores coherentes con el estilo en 10 casos de prueba.
-- [ ] **2.4 Feedback loop**
+- [x] **2.4 Feedback loop**
   - Entregable: captura de diffs, job de actualización, versionado y revert.
   - Aceptación: tras N ediciones, el perfil cambia y se puede revertir.
+  - Cerrado 2026-12-23 (pendiente de checkpoint): `record_edit()` captura
+    `text_edited` + ejemplo `edited` + `AuditLog` (decisión A1/C); 
+    `refresh_profile_if_due()` recalcula con 1 llamada a las 10 ediciones o
+    7 días, solo si hay ediciones nuevas desde la versión más reciente;
+    `revert_profile()` reactiva la versión anterior sin llamadas (B1);
+    los ejemplos `edited` van primero en el few-shot; CLI `style-refresh` y
+    `style-revert`. 22 tests nuevos, suite 218 passed, `ruff` limpio.
 - [ ] **2.5 Prompt injection**
   - Entregable: delimitación, instrucciones defensivas, validación de esquema.
   - Aceptación: comentarios maliciosos no alteran estructura ni comportamiento.
@@ -671,16 +678,19 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-22 | Wrapper Gemini (2.1, decisiones 1A/2A aprobadas): guard `FREE_TIER_ONLY` en el lifespan de FastAPI (la app no arranca en false); topes diarios derivados de `SUM(runs.ai_calls)` del día UTC y tope por ciclo desde `run.ai_calls`; contador de intentos con `commit` propio antes de cada llamada (sobrevive el rollback del caller; nunca se subestima gasto); 1 reintento ante 429 con `AI_BACKOFF_SECONDS=2.0` re-chequeando topes antes de cada intento; `GeminiGenerator` adapta `google-genai` (`APIError.code` → `GeneratorError.status_code`), modelo siempre desde settings sin fallback |
 | 2026-12-22 | Bootstrap de estilo (2.2; decisiones del usuario 2026-12-22): ejemplos extraídos de `comments` — solo replies propias, más recientes primero, tope `STYLE_BOOTSTRAP_MAX_EXAMPLES=200`, idempotente (opción A); edición del perfil diferida al panel de la 3.3 (opción B); mínimo `MIN_STYLE_EXAMPLES=10` o error claro (§8.1); perfil v1 con prompt fijo §8.2, JSON validado con Pydantic y guardado versionado (regenerar crea v2 y desactiva v1 en la misma transacción); la llamada va por `AIClient` con su propio `Run` (cuenta en los topes); comando `python -m app.cli style-bootstrap` |
 | 2026-12-22 | Metodología de aprendizaje (aprobada por el usuario): explicación de preparación antes de cada fase nueva (con decisiones ya tomadas y restricciones; no reabrirlas sin justificación), decisiones técnicas importantes clasificadas como ya documentadas / pendientes / nuevas con aprobación antes de implementar, y registro de conceptos en `docs/aprendizaje.md` (`AGENTS.md` §7) |
+| 2026-12-23 | Feedback loop (2.4; decisiones A1/B1/C aprobadas): `record_edit()` en `app/style.py` (función de servicio llamada luego por el panel de la 3.3; guarda `text_edited` + `style_examples.source=edited` + `AuditLog`, rechaza edits vacíos o sin cambios); refresh con 1 llamada al llegar a 10 ediciones o 7 días (`STYLE_REFRESH_EDITS`/`STYLE_REFRESH_DAYS`), **solo si hay ediciones nuevas desde la versión más reciente** —medir desde la versión activa re-contaría las ediciones ya aprendidas tras un revert y oscilaría—; `source=EDITS` en la versión nueva; revert = reactivar la versión anterior (B1, cero llamadas); ejemplos `edited` con prioridad en el few-shot; CLI `style-refresh` y `style-revert` |
 
 ---
 
 ## 21. Próximo paso
 
-**Estado del roadmap al 2026-12-21** (verificado con `git log`, `pytest` y revisión de archivos):
+**Estado del roadmap al 2026-12-23** (verificado con `git log`, `pytest` y revisión de archivos):
 
 - **Cerradas:** 0.2, 0.3, 0.4 (+ paso B), 1.1, 1.2, 1.3 (commits `c7b4287`,
   `cdf8bfa`, `a36b6ed` y `142c78c`), 2.1 (`1c0d8b9`) y 2.2 (`b6cb4d0`).
-- **Abiertas:** 0.1 (cuenta Oracle Cloud), Fases 2 (desde 2.3), 3, 4 y 5.
+- **Abiertas:** 0.1 (cuenta Oracle Cloud), 2.3 (código completo, falta la
+  demo de aceptación de 10 casos), 2.4 (implementado 2026-12-23, pendiente
+  de checkpoint), 2.5, 3, 4 y 5.
 
 **Pendientes de las fases ya cerradas:**
 - 0.1: cuenta Oracle Cloud + VM + bucket + clave SSH (§19). La API key de
@@ -706,13 +716,15 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - Repo: todo pusheado a `origin/main` (2026-12-23): cierres de las fases 0.4,
   1.3, 2.1 (`1c0d8b9`) y 2.2 (`b6cb4d0`).
 
-**Siguiente paso: Fase 2.3 — Generación** (prompt, esquema JSON, few-shot,
-categorías; aceptación: borradores coherentes con el estilo en 10 casos de
-prueba).
+**Siguiente paso: cerrar la Fase 2.3 (demo de aceptación)** — correr
+`style-bootstrap` + `draft` contra el canal dev con Gemini real y evaluar 10
+borradores coherentes con el estilo (10 llamadas del tope gratuito); luego
+registrar cierre y avanzar a **Fase 2.5 — Prompt injection**.
 
-1. Releer 2.2 y acordar objetivo, entradas, criterio de aceptación y riesgos (AGENTS.md §7).
-2. Implementar el cambio más pequeño que cumpla el criterio, con tests y mocks (sin llamadas reales).
-3. Cerrar con `pytest -q`, `ruff check .`, demo, checkbox + registro de decisiones y **checkpoint del usuario**.
+1. Demo de 2.3 y evaluación humana de estilo (AGENTS.md §7).
+2. Cerrar 2.3 (checkbox, decisiones) y desbloquear 2.5 con explicación de
+   preparación.
+3. Cerrar 2.4 con el checkpoint del usuario (implementado 2026-12-23).
 
 **Regla vigente:** no se avanza de fase sin checkpoint; el código de negocio de
 publicación recién empieza en la Fase 4 y exige extender el allowlist con aprobación (§11.4).

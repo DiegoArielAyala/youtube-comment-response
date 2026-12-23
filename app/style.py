@@ -19,7 +19,7 @@ from app.ai import AIClient
 from app.clock import utcnow
 from app.config import Settings
 from app.enums import StyleExampleSource, StyleProfileSource
-from app.models import Comment, Run, StyleExample, StyleProfile
+from app.models import AuditLog, Comment, Draft, Run, StyleExample, StyleProfile
 
 # Plan §8.1: below this many examples the profile would be guesswork.
 MIN_STYLE_EXAMPLES = 10
@@ -70,6 +70,18 @@ class InsufficientStyleHistory(StyleError):
 
 class ProfileGenerationError(StyleError):
     """The model returned something that is not a valid profile JSON."""
+
+
+class EditError(StyleError):
+    """The edit is empty or leaves the draft unchanged (plan §8.4)."""
+
+
+class MissingActiveProfile(StyleError):
+    """No active profile to refresh or revert from (plan §8.4)."""
+
+
+class NoPreviousProfile(StyleError):
+    """The active profile is the first version: there is nothing to revert."""
 
 
 class StyleProfileSchema(BaseModel):
@@ -144,13 +156,15 @@ def build_profile(
     client: AIClient,
     *,
     channel_id: str,
+    source: StyleProfileSource = StyleProfileSource.BOOTSTRAP,
 ) -> StyleProfile:
     """Extract history, ask the model for the profile and store it as v1.
 
     The call happens through ``client`` so it counts against the daily and
     per-run budgets (decisions 1A/2A). A regeneration stores version N+1 and
     deactivates the previous profile in the same transaction; nothing is
-    written when the model's answer does not validate.
+    written when the model's answer does not validate. ``source`` records why
+    the version was created: bootstrap (§8.2) or the edit feedback loop (§8.4).
     """
     extract_history(session, channel_id, settings=settings)
     examples = session.scalars(
@@ -185,7 +199,7 @@ def build_profile(
         channel_id=channel_id,
         version=version,
         profile_json=profile_data,
-        source=StyleProfileSource.BOOTSTRAP,
+        source=source,
         active=True,
     )
     session.add(profile)
@@ -193,6 +207,149 @@ def build_profile(
     session.commit()
     session.refresh(profile)
     return profile
+
+
+def _active_profile(session: Session, channel_id: str) -> StyleProfile | None:
+    """The single active profile row for the channel (plan §6 index)."""
+    return session.scalar(
+        select(StyleProfile).where(
+            StyleProfile.channel_id == channel_id,
+            StyleProfile.active.is_(True),
+        )
+    )
+
+
+def record_edit(session: Session, draft: Draft, new_text: str) -> StyleExample:
+    """Capture a human edit of a draft (plan §8.4, decision A1 2026-12-23).
+
+    Stores ``text_edited`` on the draft (the diff lives next to
+    ``text_original``, decision C), copies the corrected text into
+    ``style_examples`` with ``source=edited`` so the feedback loop learns from
+    it, and audits the action. The panel routes (step 3.3) will call this; it
+    lives here so the behaviour is testable before the UI exists.
+    """
+    text = new_text.strip()
+    if not text:
+        raise EditError("edit text is empty")
+    if text == draft.text_original.strip():
+        raise EditError("edit leaves the draft unchanged")
+
+    draft.text_edited = text
+    example = StyleExample(
+        channel_id=draft.channel_id,
+        comment_id=draft.comment_id,
+        text=text,
+        source=StyleExampleSource.EDITED,
+        language=draft.language,
+    )
+    session.add(example)
+    session.add(
+        AuditLog(
+            channel_id=draft.channel_id,
+            actor="human",
+            action="edit",
+            entity="draft",
+            entity_id=str(draft.id),
+            meta={"comment_id": draft.comment_id},
+        )
+    )
+    session.commit()
+    session.refresh(example)
+    return example
+
+
+def refresh_profile_if_due(
+    session: Session,
+    settings: Settings,
+    client: AIClient,
+    *,
+    channel_id: str,
+) -> StyleProfile | None:
+    """Recalculate the profile after enough edits, or enough time (§8.4).
+
+    Due when edits captured **after the newest profile version** reach
+    ``style_refresh_edits``, or ``style_refresh_days`` have passed — in both
+    cases only if there is at least one new edit: recalculating without new
+    information would learn nothing and still spend a free-tier call (cost
+    invariant §2.2). One refresh = one budgeted call, versioned as ``edits``.
+    """
+    active = _active_profile(session, channel_id)
+    if active is None:
+        raise MissingActiveProfile(
+            f"no active style profile for {channel_id}; run style-bootstrap first"
+        )
+
+    # Reference = newest version, not the active one: after a revert the
+    # active row is old again, and recounting its edits would immediately
+    # rebuild the version we just reverted away from (oscillation).
+    reference = session.scalar(
+        select(func.max(StyleProfile.created_at)).where(
+            StyleProfile.channel_id == channel_id
+        )
+    )
+    edits = int(
+        session.scalar(
+            select(func.count())
+            .select_from(StyleExample)
+            .where(
+                StyleExample.channel_id == channel_id,
+                StyleExample.source == StyleExampleSource.EDITED,
+                StyleExample.created_at > reference,
+            )
+        )
+        or 0
+    )
+    if edits == 0:
+        return None
+    age_days = (utcnow() - active.created_at).days
+    if edits < settings.style_refresh_edits and age_days < settings.style_refresh_days:
+        return None
+
+    return build_profile(
+        session, settings, client, channel_id=channel_id, source=StyleProfileSource.EDITS
+    )
+
+
+def revert_profile(session: Session, *, channel_id: str) -> StyleProfile:
+    """Reactivate the previous profile version (plan §8.4, decision B1).
+
+    A flag swap, never a model call: the version history stays intact, exactly
+    one row is active (partial unique index) and nothing is deleted, so a
+    revert can itself be reverted by re-running the refresh job.
+    """
+    active = _active_profile(session, channel_id)
+    if active is None:
+        raise MissingActiveProfile(
+            f"no active style profile for {channel_id}; run style-bootstrap first"
+        )
+    previous = session.scalar(
+        select(StyleProfile)
+        .where(
+            StyleProfile.channel_id == channel_id,
+            StyleProfile.version < active.version,
+        )
+        .order_by(StyleProfile.version.desc())
+        .limit(1)
+    )
+    if previous is None:
+        raise NoPreviousProfile(
+            f"cannot revert: v{active.version} is the first version"
+        )
+
+    # deactivate first: the partial unique index allows a single active row
+    session.execute(
+        update(StyleProfile)
+        .where(StyleProfile.id == active.id)
+        .values(active=False)
+    )
+    session.execute(
+        update(StyleProfile)
+        .where(StyleProfile.id == previous.id)
+        .values(active=True)
+    )
+    session.commit()
+    session.refresh(previous)
+    return previous
 
 
 def _parse_profile_json(text: str) -> dict[str, object]:

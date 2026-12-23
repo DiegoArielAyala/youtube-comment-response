@@ -342,6 +342,27 @@ def test_fewshot_uses_the_newest_examples_first(
     assert "respuesta vieja" not in prompt
 
 
+def test_edited_examples_outrank_history_in_the_prompt(
+    db_session: Session, channel: Channel, profile: StyleProfile
+) -> None:
+    # plan §8.4: human corrections carry more weight than raw history, even
+    # when the history example is newer
+    edited = add_example(db_session, "así lo diría el youtuber")
+    edited.source = StyleExampleSource.EDITED
+    newer_history = add_example(db_session, "respuesta del historial")
+    newer_history.created_at = _dt("2026-12-10T00:00:00Z")  # newer than edited
+    edited.created_at = _dt("2026-12-01T00:00:00Z")
+    db_session.commit()
+    comment = add_comment(db_session, "c-1")
+    settings = Settings(style_fewshot_examples=1)
+    generator = FakeGenerator(GenerationResult(text=json.dumps(REPLY_JSON)))
+    client = AIClient(settings, generator)
+
+    generate_draft(db_session, settings, client, channel_id=CHANNEL_ID, comment=comment)
+
+    assert examples_in(prompt_of(generator)) == ["- así lo diría el youtuber"]
+
+
 # --- generate_draft: categories ----------------------------------------------
 
 

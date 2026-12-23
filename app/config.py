@@ -105,6 +105,10 @@ class Settings(BaseSettings):
     undo_window_minutes: int = 5
     style_bootstrap_max_examples: int = 200
     style_fewshot_examples: int = 8
+    # Feedback loop (plan §8.4): refresh the profile every N edits or N days,
+    # whichever comes first, and only when there is something new to learn.
+    style_refresh_edits: int = 10
+    style_refresh_days: int = 7
     # Emoji-only fallbacks (plan §9): palette first, then these settings.
     default_emoji_reply: str = ""
     emoji_only_fallback: str = ""

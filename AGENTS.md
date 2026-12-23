@@ -110,6 +110,11 @@ APP_ENV=dev python -m app.cli backfill --days 7
 # Bootstrap de estilo (extrae historial y genera el perfil v1)
 APP_ENV=dev python -m app.cli style-bootstrap
 
+# Generación de borradores y feedback loop de estilo (fases 2.3 y 2.4)
+APP_ENV=dev python -m app.cli draft --limit 10
+APP_ENV=dev python -m app.cli style-refresh
+APP_ENV=dev python -m app.cli style-revert
+
 # Verificación de credenciales (1 lectura YouTube + 1 Gemini + login SMTP)
 APP_ENV=dev python scripts/check_credentials.py
 

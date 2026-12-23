@@ -23,6 +23,7 @@ específicos o descripciones extensas.
 | Few-shot (ejemplos en el prompt) | Instrucciones fijas + ejemplos reales delimitados como datos para que el modelo imite un estilo concreto (Fases 2.2–2.3) | Aprendido |
 | Esquema de salida validado | La respuesta del modelo es JSON que se valida contra un esquema (Pydantic) antes de confiar en ella (Fase 2.2) | Aprendido |
 | Versionado de artefactos de IA | El perfil es inmutable por versión: regenerar crea v2, desactiva v1 y permite revertir (Fases 2.2–2.4) | Aprendido |
+| Feedback loop (aprendizaje por correcciones) | Las ediciones humanas se guardan como ejemplos de mayor peso; cada 10 ediciones o 7 días se recalcula el perfil con 1 llamada, y el revert es un cambio de flag sin costo (Fase 2.4) | Aprendido |
 | Prompt injection | Un comentario con instrucciones engañosas intenta manipular al modelo; se defiende delimitándolo como dato no confiable (Fase 2.5) | Pendiente |
 | Tokens firmados HMAC | Links de acción firmados con secreto, de un solo uso y con expiración, para que solo el dueño pueda publicar (Fase 3.2) | Pendiente |
 | Hashing de contraseñas (Argon2) | Guarda la contraseña admin solo como hash irreversible; verificarla compara en vez de recuperarla (Fase 3.3) | Pendiente |
