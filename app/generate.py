@@ -237,7 +237,7 @@ def generate_draft(
     draft = Draft(
         comment_id=comment.comment_id,
         channel_id=channel_id,
-        model=settings.gemini_model,
+        model=result.model,  # the chain member that actually answered (§2.3)
         prompt_version=PROMPT_VERSION,
         text_original=text,
         language=reply.idioma or comment.language,

@@ -302,6 +302,7 @@ Crear al inicio de la fase correspondiente, no antes:
 | 2026-12-20 | Desarrollo contra un canal de descarte con token `force-ssl` (leer y responder); el canal real se conecta recién al final (`YOUTUBE_CHANNEL_ID` + re-auth + checkpoint) |
 | 2026-12-21 | Config por entorno (paso 0.4): `APP_ENV` (`dev`/`prod`/`test`) **desde el shell** elige `.env.dev`/`.env.prod` (en `test`, ningún archivo); ausente/desconocido = no arranca; DB separada (`data/dev.db` / `data/app.db`); `.env` eliminado |
 | 2026-12-22 | Metodología de aprendizaje: explicación de preparación por fase (con decisiones ya tomadas y restricciones, sin reabrirlas), decisiones técnicas clasificadas (ya documentadas / pendientes / nuevas) con aprobación del usuario, y registro de conceptos en `docs/aprendizaje.md` (§7) |
+| 2026-12-23 | Cadena de modelos free-tier (aprobada por el usuario): `GEMINI_MODELS` ordenada (Flash primero, Lite de respaldo) reemplaza a `GEMINI_MODEL`; `AIClient` pasa al siguiente modelo ante cualquier fallo (429 reintenta una vez en el mismo antes), cada intento cuenta contra los topes antes de llamarse, `Draft.model` registra quién respondió; demo 2.3 = 10/10 categorías |
 
 ---
 

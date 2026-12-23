@@ -19,10 +19,15 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import Field
-from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    NoDecode,
+    SettingsConfigDict,
+)
 
 VALID_ENVS: tuple[str, ...] = ("dev", "prod", "test")
 
@@ -84,7 +89,10 @@ class Settings(BaseSettings):
     google_oauth_redirect_uri: str = "http://localhost:8000/auth/callback"
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash"
+    # Ordered free-tier chain (decision 2026-12-23): the first model is the
+    # primary and the rest are fallbacks. Only free models can ever be listed;
+    # billing is never activated, so a paid id would just answer 403 (plan §13).
+    gemini_models: Annotated[list[str], NoDecode] = Field(default=["gemini-3.5-flash"])
 
     gmail_user: str = ""
     gmail_app_password: str = ""
@@ -99,7 +107,7 @@ class Settings(BaseSettings):
     ai_max_calls_per_day: int = 50
     ai_max_calls_per_run: int = 5
     ai_max_input_chars: int = 1500
-    ai_max_output_tokens: int = 300
+    ai_max_output_tokens: int = 500
     ai_backoff_seconds: float = 2.0
     scheduler_interval_minutes: int = 30
     undo_window_minutes: int = 5
@@ -112,6 +120,25 @@ class Settings(BaseSettings):
     # Emoji-only fallbacks (plan §9): palette first, then these settings.
     default_emoji_reply: str = ""
     emoji_only_fallback: str = ""
+
+    @field_validator("gemini_models", mode="before")
+    @classmethod
+    def _split_model_chain(cls, value: object) -> object:
+        """Accept the comma form used in .env files (``GEMINI_MODELS=a,b``).
+
+        pydantic-settings decodes complex env values as JSON, so ``NoDecode``
+        keeps the raw string and this validator does the friendly splitting.
+        """
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @model_validator(mode="after")
+    def _model_chain_not_empty(self) -> Settings:
+        """A blank chain would silently disable draft generation: fail fast."""
+        if not self.gemini_models:
+            raise ValueError("GEMINI_MODELS must list at least one model")
+        return self
 
     @classmethod
     def settings_customise_sources(

@@ -103,7 +103,7 @@ def test_generate_returns_model_text_and_records_the_call(
         {
             "prompt": "comment text",
             "model": "gemini-3.5-flash",
-            "max_output_tokens": 300,
+            "max_output_tokens": 500,  # AI_MAX_OUTPUT_TOKENS default (profile needs ~373)
         }
     ]
     db_session.refresh(run)
@@ -198,7 +198,7 @@ def test_persistent_429_raises_rate_limited_without_model_fallback(
 
     assert len(generator.calls) == 2
     assert sleep.calls == [2.0]
-    # plan §7.2: no fallback to any other model, ever
+    # single-model chain: the retry is the last resort (plan §7.2, decision 2026-12-23)
     assert {call["model"] for call in generator.calls} == {"gemini-3.5-flash"}
     db_session.refresh(run)
     assert run.ai_calls == 2
@@ -294,6 +294,161 @@ def test_gemini_generator_maps_api_errors(code: int) -> None:
         generator.generate(prompt="hi", model="m", max_output_tokens=10)
 
     assert excinfo.value.status_code == code
+
+
+# --- free-tier model chain (decision 2026-12-23: flash first, lite backup) ---
+
+
+def chain_settings() -> Settings:
+    """Two free models in priority order (plan §13: no paid model is possible)."""
+    return Settings(gemini_models=["gemini-3.5-flash", "gemini-3.5-flash-lite"])
+
+
+def unavailable() -> GeneratorError:
+    return GeneratorError("HTTP 503: high demand", status_code=503)
+
+
+def test_fallback_asks_the_next_model_when_the_first_fails(
+    db_session: Session, run: Run
+) -> None:
+    generator = FakeGenerator(unavailable(), GenerationResult(text="ok"))
+    client = AIClient(chain_settings(), generator)
+
+    result = client.generate(db_session, run.id, "hi")
+
+    assert result.text == "ok"
+    assert [call["model"] for call in generator.calls] == [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+    ]
+    db_session.refresh(run)
+    assert run.ai_calls == 2  # every attempt is counted before it happens (§13)
+
+
+def test_fallback_stops_at_the_first_model_that_answers(
+    db_session: Session, run: Run
+) -> None:
+    generator = FakeGenerator(GenerationResult(text="ok"))
+    client = AIClient(chain_settings(), generator)
+
+    result = client.generate(db_session, run.id, "hi")
+
+    assert result.text == "ok"
+    assert len(generator.calls) == 1
+    db_session.refresh(run)
+    assert run.ai_calls == 1
+
+
+def test_result_names_the_model_that_answered(db_session: Session, run: Run) -> None:
+    generator = FakeGenerator(unavailable(), GenerationResult(text="ok"))
+    client = AIClient(chain_settings(), generator)
+
+    result = client.generate(db_session, run.id, "hi")
+
+    assert result.model == "gemini-3.5-flash-lite"
+
+
+def test_every_model_failing_raises_the_last_error(
+    db_session: Session, run: Run
+) -> None:
+    generator = FakeGenerator(unavailable(), unavailable())
+    client = AIClient(chain_settings(), generator)
+
+    with pytest.raises(GeneratorError) as excinfo:
+        client.generate(db_session, run.id, "hi")
+
+    assert excinfo.value.status_code == 503
+    assert len(generator.calls) == 2
+    db_session.refresh(run)
+    assert run.ai_calls == 2
+
+
+def test_fallback_stops_at_the_daily_cap(db_session: Session, run: Run) -> None:
+    # one slot left today: the first attempt spends it, the fallback must not run
+    db_session.add(Run(channel_id=CHANNEL_ID, ai_calls=49))
+    db_session.commit()
+    generator = FakeGenerator(unavailable(), GenerationResult(text="ok"))
+    client = AIClient(chain_settings(), generator)
+
+    with pytest.raises(DailyQuotaExceededError):
+        client.generate(db_session, run.id, "hi")
+
+    assert len(generator.calls) == 1
+    db_session.refresh(run)
+    assert run.ai_calls == 1
+
+
+def test_fallback_stops_at_the_cycle_cap(db_session: Session, run: Run) -> None:
+    run.ai_calls = 4  # one attempt left in this cycle (AI_MAX_CALLS_PER_RUN=5)
+    db_session.commit()
+    generator = FakeGenerator(unavailable(), GenerationResult(text="ok"))
+    client = AIClient(chain_settings(), generator)
+
+    with pytest.raises(CycleQuotaExceededError):
+        client.generate(db_session, run.id, "hi")
+
+    assert len(generator.calls) == 1
+    db_session.refresh(run)
+    assert run.ai_calls == 5
+
+
+def test_429_retries_the_same_model_before_falling_back(
+    db_session: Session, run: Run
+) -> None:
+    generator = FakeGenerator(rate_limited(), GenerationResult(text="ok"))
+    sleep = FakeSleep()
+    client = AIClient(chain_settings(), generator, sleep=sleep)
+
+    result = client.generate(db_session, run.id, "hi")
+
+    assert result.text == "ok"
+    assert [call["model"] for call in generator.calls] == [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash",
+    ]
+    assert sleep.calls == [2.0]
+    db_session.refresh(run)
+    assert run.ai_calls == 2
+
+
+def test_persistent_429_falls_back_to_the_next_model(
+    db_session: Session, run: Run
+) -> None:
+    generator = FakeGenerator(
+        rate_limited(), rate_limited(), GenerationResult(text="ok")
+    )
+    sleep = FakeSleep()
+    client = AIClient(chain_settings(), generator, sleep=sleep)
+
+    result = client.generate(db_session, run.id, "hi")
+
+    assert result.text == "ok"
+    assert [call["model"] for call in generator.calls] == [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+    ]
+    assert sleep.calls == [2.0]
+    db_session.refresh(run)
+    assert run.ai_calls == 3
+
+
+def test_429_on_every_model_raises_rate_limited(
+    db_session: Session, run: Run
+) -> None:
+    generator = FakeGenerator(
+        rate_limited(), rate_limited(), rate_limited(), rate_limited()
+    )
+    sleep = FakeSleep()
+    client = AIClient(chain_settings(), generator, sleep=sleep)
+
+    with pytest.raises(RateLimitedError):
+        client.generate(db_session, run.id, "hi")
+
+    assert len(generator.calls) == 4  # two attempts per model (plan §7.2)
+    assert sleep.calls == [2.0, 2.0]
+    db_session.refresh(run)
+    assert run.ai_calls == 4
 
 
 def test_gemini_generator_requires_api_key() -> None:

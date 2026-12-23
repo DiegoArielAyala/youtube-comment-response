@@ -498,9 +498,20 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
   - Aceptación: perfil legible, editable y versionado. (Editable diferido a la
     3.3 por decisión del usuario 2026-12-22; 2.2 entrega extracción,
     generación e impresión del perfil versionado.)
-- [ ] **2.3 Generación**
+- [x] **2.3 Generación**
   - Entregable: prompt, esquema JSON, few-shot, categorías.
   - Aceptación: borradores coherentes con el estilo en 10 casos de prueba.
+  - Cerrado 2026-12-23 (pendiente de checkpoint): `app/generate.py` (prompt
+    con presupuesto de caracteres, `ReplySchema`, few-shot por idioma y
+    recencia, categorías con precedencia emoji-only local > modelo, spam en
+    una sola llamada — decisión 2026-12-23); CLI `draft [--limit N]
+    [--comment-id ID]` con un `Run` por borrador; **demo real 10/10
+    categorías correctas** con perfil v1 del canal dev (8 borradores por
+    `gemini-3.5-flash-lite` vía fallback, 2 emoji-only locales, 21 llamadas
+    ≤ tope 50); 37 tests en `tests/test_generate.py`. Primer run en vivo
+    detectó y corrigió dos fallas: perfil truncado (`AI_MAX_OUTPUT_TOKENS`
+    300→500, necesita ~373) y `punctuation` dict vs str (coerción en el
+    esquema).
 - [x] **2.4 Feedback loop**
   - Entregable: captura de diffs, job de actualización, versionado y revert.
   - Aceptación: tras N ediciones, el perfil cambia y se puede revertir.
@@ -679,6 +690,8 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-22 | Bootstrap de estilo (2.2; decisiones del usuario 2026-12-22): ejemplos extraídos de `comments` — solo replies propias, más recientes primero, tope `STYLE_BOOTSTRAP_MAX_EXAMPLES=200`, idempotente (opción A); edición del perfil diferida al panel de la 3.3 (opción B); mínimo `MIN_STYLE_EXAMPLES=10` o error claro (§8.1); perfil v1 con prompt fijo §8.2, JSON validado con Pydantic y guardado versionado (regenerar crea v2 y desactiva v1 en la misma transacción); la llamada va por `AIClient` con su propio `Run` (cuenta en los topes); comando `python -m app.cli style-bootstrap` |
 | 2026-12-22 | Metodología de aprendizaje (aprobada por el usuario): explicación de preparación antes de cada fase nueva (con decisiones ya tomadas y restricciones; no reabrirlas sin justificación), decisiones técnicas importantes clasificadas como ya documentadas / pendientes / nuevas con aprobación antes de implementar, y registro de conceptos en `docs/aprendizaje.md` (`AGENTS.md` §7) |
 | 2026-12-23 | Feedback loop (2.4; decisiones A1/B1/C aprobadas): `record_edit()` en `app/style.py` (función de servicio llamada luego por el panel de la 3.3; guarda `text_edited` + `style_examples.source=edited` + `AuditLog`, rechaza edits vacíos o sin cambios); refresh con 1 llamada al llegar a 10 ediciones o 7 días (`STYLE_REFRESH_EDITS`/`STYLE_REFRESH_DAYS`), **solo si hay ediciones nuevas desde la versión más reciente** —medir desde la versión activa re-contaría las ediciones ya aprendidas tras un revert y oscilaría—; `source=EDITS` en la versión nueva; revert = reactivar la versión anterior (B1, cero llamadas); ejemplos `edited` con prioridad en el few-shot; CLI `style-refresh` y `style-revert` |
+| 2026-12-23 | Cadena de modelos free-tier (2.3, decisión del usuario: "fallback + demo", Flash primero y Lite de respaldo): `GEMINI_MODELS` (lista ordenada, formato comma-separated en `.env` vía `NoDecode` + validador; vacío = error al arrancar) reemplaza a `GEMINI_MODEL`; `AIClient` recorre la cadena — 429 reintenta una vez en el mismo modelo (§7.2) y luego pasa al siguiente, cualquier otro error pasa al siguiente de una; **cada intento se contabiliza antes de llamarse** (topes diario/ciclo siguen cortando el fallback); `GenerationResult.model` y `Draft.model` guardan el modelo que respondió; `check_credentials.py` prueba la cadena entera; solo modelos free (billing nunca se activa → un id de pago respondería 403, §13) |
+| 2026-12-23 | Primer run real de 2.3 (hallazgos corregidos con aprobación): `AI_MAX_OUTPUT_TOKENS` 300→500 porque el perfil de estilo mide ~373 tokens y con 300 se truncaba (`finish_reason=MAX_TOKENS`, JSON roto); `StyleProfileSchema.punctuation` acepta dict y lo coerciona a texto (`"; ".join`) porque el modelo real devuelve estructura donde el prompt pide "rasgos de puntuación"; la demo corrió después: 10/10 categorías, perfil v1 activo |
 
 ---
 
@@ -687,18 +700,20 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 **Estado del roadmap al 2026-12-23** (verificado con `git log`, `pytest` y revisión de archivos):
 
 - **Cerradas:** 0.2, 0.3, 0.4 (+ paso B), 1.1, 1.2, 1.3 (commits `c7b4287`,
-  `cdf8bfa`, `a36b6ed` y `142c78c`), 2.1 (`1c0d8b9`) y 2.2 (`b6cb4d0`).
-- **Abiertas:** 0.1 (cuenta Oracle Cloud), 2.3 (código completo, falta la
-  demo de aceptación de 10 casos), 2.4 (implementado 2026-12-23, pendiente
-  de checkpoint), 2.5, 3, 4 y 5.
+  `cdf8bfa`, `a36b6ed` y `142c78c`), 2.1 (`1c0d8b9`), 2.2 (`b6cb4d0`) y
+  2.3 (implementado y demo 10/10 el 2026-12-23, pendiente de checkpoint).
+- **Abiertas:** 0.1 (cuenta Oracle Cloud), 2.4 (implementado
+  2026-12-23, pendiente de checkpoint), 2.5 (implementado 2026-12-23,
+  pendiente de checkpoint), 3, 4 y 5.
 
 **Pendientes de las fases ya cerradas:**
 - 0.1: cuenta Oracle Cloud + VM + bucket + clave SSH (§19). La API key de
   YouTube ya está creada y verificada (2026-12-21).
 - 0.4 cerrado el 2026-12-21: `.env.dev` completo (salvo `ADMIN_PASSWORD_HASH`,
   Fase 3.3), `data/dev.db` migrada, `check_credentials.py` en verde para
-  YouTube API key y Gmail (**Gemini quedó sin verificar**: 503 y luego timeout
-  externos, reintentar), `authorize` completado contra el canal dev
+  YouTube API key, Gmail y **Gemini (verificado 2026-12-23 tras la caída
+  503/timeout; ahora con cadena de modelos)**,
+  `authorize` completado contra el canal dev
   (`UCSskora…`, distinto del real) y **`.env` eliminado**.
   `.env.prod` sigue vacío a propósito: se completa recién al final (§11.4).
   Docs actualizadas al cambio `.env` → `.env.dev`/`.env.prod`: `README.md`,
@@ -716,15 +731,17 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - Repo: todo pusheado a `origin/main` (2026-12-23): cierres de las fases 0.4,
   1.3, 2.1 (`1c0d8b9`) y 2.2 (`b6cb4d0`).
 
-**Siguiente paso: cerrar la Fase 2.3 (demo de aceptación)** — correr
-`style-bootstrap` + `draft` contra el canal dev con Gemini real y evaluar 10
-borradores coherentes con el estilo (10 llamadas del tope gratuito); luego
-registrar cierre y avanzar a **Fase 2.5 — Prompt injection**.
+**Siguiente paso:** cerrar 2.3, 2.4 y 2.5 con el checkpoint del usuario
+(2.3 quedó con demo 10/10 el 2026-12-23). Luego avanzar a **Fase 3 —
+Email y revisión**.
 
-1. Demo de 2.3 y evaluación humana de estilo (AGENTS.md §7).
-2. Cerrar 2.3 (checkbox, decisiones) y desbloquear 2.5 con explicación de
-   preparación.
-3. Cerrar 2.4 con el checkpoint del usuario (implementado 2026-12-23).
+1. Checkpoint del usuario sobre 2.3 (demo 10/10 + cadena de modelos
+   free-tier + correcciones del primer run), 2.4 (implementado
+   2026-12-23) y 2.5 (implementado 2026-12-23, sanitización + topes de
+   esquema).
+2. Evaluación humana de estilo sobre los 10 borradores del demo
+   (AGENTS.md §7).
+3. Preparación de la Fase 3 con explicación (AGENTS.md §7.0).
 
 **Regla vigente:** no se avanza de fase sin checkpoint; el código de negocio de
 publicación recién empieza en la Fase 4 y exige extender el allowlist con aprobación (§11.4).

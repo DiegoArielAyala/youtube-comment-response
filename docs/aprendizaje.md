@@ -24,7 +24,11 @@ específicos o descripciones extensas.
 | Esquema de salida validado | La respuesta del modelo es JSON que se valida contra un esquema (Pydantic) antes de confiar en ella (Fase 2.2) | Aprendido |
 | Versionado de artefactos de IA | El perfil es inmutable por versión: regenerar crea v2, desactiva v1 y permite revertir (Fases 2.2–2.4) | Aprendido |
 | Feedback loop (aprendizaje por correcciones) | Las ediciones humanas se guardan como ejemplos de mayor peso; cada 10 ediciones o 7 días se recalcula el perfil con 1 llamada, y el revert es un cambio de flag sin costo (Fase 2.4) | Aprendido |
-| Prompt injection | Un comentario con instrucciones engañosas intenta manipular al modelo; se defiende delimitándolo como dato no confiable (Fase 2.5) | Pendiente |
+| Cadena de modelos con fallback | Lista ordenada de modelos: si el principal falla (503/429/500) se prueba el siguiente, contando cada intento contra los topes antes de hacerlo, para degradar sin perder el control de costo (Fase 2.3) | Aprendido |
+| Truncamiento por MAX_TOKENS | El tope de tokens de salida corta la respuesta a la mitad (JSON roto) si el modelo necesita más; se mide el consumo real y se ajusta el tope (perfil ~373 tokens, tope 500; Fase 2.3) | Aprendido |
+| Coerción de tipos en esquemas Pydantic | Un validador acepta la forma que el modelo realmente devuelve (dict) y la convierte al contrato del esquema (string) en vez de fallar el pipeline entero (Fase 2.3) | Aprendido |
+| Settings complejos desde variables de entorno | pydantic-settings decodifica listas como JSON; `NoDecode` + validador permite el formato `a,b` legible en los `.env` (Fase 2.3) | Aprendido |
+| Prompt injection | Un comentario con instrucciones engañosas intenta manipular al modelo; se defiende delimitándolo como dato no confiable, escapando sus etiquetas y saneando caracteres de control, más la validación del esquema de salida (Fase 2.5) | Aprendido |
 | Tokens firmados HMAC | Links de acción firmados con secreto, de un solo uso y con expiración, para que solo el dueño pueda publicar (Fase 3.2) | Pendiente |
 | Hashing de contraseñas (Argon2) | Guarda la contraseña admin solo como hash irreversible; verificarla compara en vez de recuperarla (Fase 3.3) | Pendiente |
 | Scheduler (APScheduler) | Ejecuta el ciclo de revisión cada 30–60 min dentro del proceso, con lock para evitar ciclos solapados (Fase 5.1) | Pendiente |

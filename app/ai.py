@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from google.genai import Client
@@ -52,11 +52,16 @@ class GeneratorError(RuntimeError):
 
 @dataclass(frozen=True)
 class GenerationResult:
-    """Text returned by the model plus token usage when the API reports it."""
+    """Text returned by the model plus token usage when the API reports it.
+
+    ``model`` is filled in by :class:`AIClient` with the model of the chain
+    that actually answered (decision 2026-12-23).
+    """
 
     text: str
     input_tokens: int | None = None
     output_tokens: int | None = None
+    model: str = ""
 
 
 class TextGenerator(Protocol):
@@ -74,7 +79,7 @@ def ensure_free_tier(settings: Settings) -> None:
 
 
 class AIClient:
-    """Budgeted gateway to the model; the only way the app talks to Gemini."""
+    """Budgeted gateway to the model chain; the only way the app talks to Gemini."""
 
     # One retry: 429 backoff must never multiply cost (decision 2026-12-22, 2A).
     MAX_ATTEMPTS = 2
@@ -92,20 +97,42 @@ class AIClient:
         self._sleep = sleep
 
     def generate(self, session: Session, run_id: int, prompt: str) -> GenerationResult:
-        """Ask the model for one reply, inside every budget, and count the call.
+        """Ask the configured model chain for one reply, inside every budget.
 
         ``session`` must be the session that owns ``run_id``. The attempt
         counter commits on its own: the call really happened and must survive
         a later rollback by the caller (never under-count spend, plan §13).
+
+        The chain (decision 2026-12-23) walks the free models in priority
+        order and moves to the next one when a model fails; every attempt is
+        counted before it happens, so a fallback can never hide spend. When
+        every model fails, the last error is raised with the same types the
+        single-model version raised.
         """
         run = session.get(Run, run_id)
         if run is None:
             raise ValueError(f"run not found: {run_id}")
         bounded = prompt[: self._settings.ai_max_input_chars]
-        return self._generate_with_retry(session, run, bounded)
+        last_error: GeneratorError | None = None
+        for model in self._settings.gemini_models:
+            try:
+                result = self._generate_with_retry(session, run, bounded, model)
+            except GeneratorError as exc:
+                last_error = exc  # this model is down or limited: try the next one
+                continue
+            return replace(result, model=model)
+        # Unreachable in practice: Settings forbids an empty chain.
+        if last_error is None:
+            raise AiError("GEMINI_MODELS is empty: there is no model to ask")
+        if last_error.status_code == 429:
+            raise RateLimitedError(
+                "every model in the chain was rate-limited after its retry; "
+                "the next run will try again"
+            ) from last_error
+        raise last_error
 
     def _generate_with_retry(
-        self, session: Session, run: Run, prompt: str
+        self, session: Session, run: Run, prompt: str, model: str
     ) -> GenerationResult:
         attempts = 0
         while True:
@@ -115,17 +142,14 @@ class AIClient:
             try:
                 return self._generator.generate(
                     prompt=prompt,
-                    model=self._settings.gemini_model,
+                    model=model,
                     max_output_tokens=self._settings.ai_max_output_tokens,
                 )
             except GeneratorError as exc:
                 if exc.status_code != 429:
                     raise
                 if attempts >= self.MAX_ATTEMPTS:
-                    raise RateLimitedError(
-                        f"model rate-limited after {attempts} attempts; "
-                        "the next run will try again"
-                    ) from exc
+                    raise
                 # One short wait, then the caps are re-checked before retrying
                 # so the retry can never push a fresh day over its budget.
                 self._sleep(self._settings.ai_backoff_seconds)

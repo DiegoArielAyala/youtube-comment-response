@@ -289,6 +289,25 @@ def test_missing_fields_are_rejected(
     assert profiles(db_session) == []
 
 
+def test_dict_punctuation_from_the_model_is_coerced_to_text(
+    db_session: Session, channel: Channel
+) -> None:
+    # the live model returns structured punctuation; the profile must store text
+    make_history(db_session, 12)
+    structured = {
+        **PROFILE_JSON,
+        "punctuation": {"exclamation": "frecuente", "notes": "omite tildes"},
+    }
+    generator = FakeGenerator(GenerationResult(text=json.dumps(structured)))
+    client = AIClient(Settings(), generator)
+
+    profile = build_profile(db_session, Settings(), client, channel_id=CHANNEL_ID)
+
+    stored = profile.profile_json["punctuation"]
+    assert isinstance(stored, str)
+    assert "exclamation" in stored and "omite tildes" in stored
+
+
 def test_json_wrapped_in_code_fences_is_accepted(
     db_session: Session, channel: Channel
 ) -> None:

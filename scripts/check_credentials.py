@@ -6,7 +6,7 @@ Usage:
 What it does:
 - Validates the local secrets in .env (format only, values are never printed).
 - Reads one comment thread from YouTube with the API key (read-only, 1 quota unit).
-- Calls Gemini once with a 1-word prompt (free tier, $0).
+- Calls Gemini with a 1-word prompt until one model answers (free tier, $0).
 - Logs into Gmail over STARTTLS and quits without sending any email.
 
 It is a manual, offline-safe check: it is not part of the test suite and never
@@ -112,28 +112,36 @@ def _gemini_request(url: str, api_key: str, body: dict[str, object]) -> tuple[in
 
 
 def check_gemini(settings: Settings) -> list[Result]:
-    """One minimal generateContent call: costs nothing on the free tier."""
+    """Minimal generateContent calls, one per model until one answers: $0."""
     body = {
         "contents": [{"parts": [{"text": "ping"}]}],
         "generationConfig": {"maxOutputTokens": 8, "temperature": 0},
     }
-    url = GEMINI_ENDPOINT.format(model=settings.gemini_model)
-    try:
-        status, data = _gemini_request(url, settings.gemini_api_key, body)
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        return [Result("Gemini", False, f"network error: {exc}")]
+    failures: list[str] = []
+    found_404 = False
+    for model in settings.gemini_models:
+        url = GEMINI_ENDPOINT.format(model=model)
+        try:
+            status, data = _gemini_request(url, settings.gemini_api_key, body)
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            failures.append(f"{model}: network error {exc}")
+            continue
+        if status == 200:
+            detail = f"model {model} answered"
+            if failures:
+                detail += f" (after: {'; '.join(failures)})"
+            return [Result("Gemini", True, detail)]
+        if status == 404:
+            found_404 = True
+        message = str(data.get("error", {}).get("message", ""))[:80]
+        failures.append(f"{model}: HTTP {status} {message}".strip())
 
-    if status == 200:
-        return [Result("Gemini", True, f"model {settings.gemini_model} answered")]
-    if status == 429:
-        return [Result("Gemini", False, "429 quota exceeded (backoff applies)")]
-
-    message = str(data.get("error", {}).get("message", ""))[:120]
-    if status == 404:
+    detail = "; ".join(failures)
+    if found_404:
         available = _list_gemini_models(settings.gemini_api_key)
-        hint = f" | available: {', '.join(available[:6])}" if available else ""
-        return [Result("Gemini", False, f"model '{settings.gemini_model}' not found{hint}")]
-    return [Result("Gemini", False, f"HTTP {status}: {message}")]
+        if available:
+            detail += f" | available: {', '.join(available[:6])}"
+    return [Result("Gemini", False, detail)]
 
 
 def _list_gemini_models(api_key: str) -> list[str]:

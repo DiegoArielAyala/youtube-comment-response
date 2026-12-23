@@ -9,6 +9,7 @@ configuration of the other YouTube channel.
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from app.config import (
     ENV_FILES,
@@ -50,7 +51,7 @@ def test_settings_cannot_be_built_without_app_env(monkeypatch: pytest.MonkeyPatc
 
 def test_dev_reads_dotenv_dev(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     (tmp_path / ".env.dev").write_text(
-        "GEMINI_MODEL=from-dev-file\nDATABASE_URL=sqlite:///./data/dev.db\n",
+        "GEMINI_MODELS=dev-model-a,dev-model-b\nDATABASE_URL=sqlite:///./data/dev.db\n",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -59,13 +60,13 @@ def test_dev_reads_dotenv_dev(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     settings = get_settings()
 
     assert settings.app_env == "dev"
-    assert settings.gemini_model == "from-dev-file"
+    assert settings.gemini_models == ["dev-model-a", "dev-model-b"]
     assert settings.database_url == "sqlite:///./data/dev.db"
 
 
 def test_prod_reads_dotenv_prod(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     (tmp_path / ".env.prod").write_text(
-        "GEMINI_MODEL=from-prod-file\nDATABASE_URL=sqlite:///./data/app.db\n",
+        "GEMINI_MODELS=prod-model-a,prod-model-b\nDATABASE_URL=sqlite:///./data/app.db\n",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -74,35 +75,47 @@ def test_prod_reads_dotenv_prod(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     settings = get_settings()
 
     assert settings.app_env == "prod"
-    assert settings.gemini_model == "from-prod-file"
+    assert settings.gemini_models == ["prod-model-a", "prod-model-b"]
     assert settings.database_url == "sqlite:///./data/app.db"
 
 
 def test_process_environment_beats_the_dotenv_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    (tmp_path / ".env.dev").write_text("GEMINI_MODEL=from-file\n", encoding="utf-8")
+    (tmp_path / ".env.dev").write_text("GEMINI_MODELS=file-model\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("APP_ENV", "dev")
-    monkeypatch.setenv("GEMINI_MODEL", "from-shell")
+    monkeypatch.setenv("GEMINI_MODELS", "shell-model")
 
-    assert get_settings().gemini_model == "from-shell"
+    assert get_settings().gemini_models == ["shell-model"]
 
 
 def test_test_environment_reads_no_dotenv_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # both files exist and would change the values, but ``test`` must ignore them
-    (tmp_path / ".env.dev").write_text("GEMINI_MODEL=from-dev-file\n", encoding="utf-8")
-    (tmp_path / ".env.prod").write_text("GEMINI_MODEL=from-prod-file\n", encoding="utf-8")
+    (tmp_path / ".env.dev").write_text("GEMINI_MODELS=from-dev-file\n", encoding="utf-8")
+    (tmp_path / ".env.prod").write_text("GEMINI_MODELS=from-prod-file\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("APP_ENV", "test")
 
     settings = get_settings()
 
     assert settings.app_env == "test"
-    assert settings.gemini_model == "gemini-3.5-flash"  # field default, no file
+    assert settings.gemini_models == ["gemini-3.5-flash"]  # field default, no file
     assert settings.database_url == "sqlite:///./data/app.db"
+
+
+def test_empty_model_chain_fails_fast(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # a blank GEMINI_MODELS would silently disable generation: refuse to build
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("GEMINI_MODELS", " , ")
+
+    with pytest.raises(ValidationError, match="at least one"):
+        get_settings()
 
 
 def test_missing_dotenv_file_fails_fast(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -129,7 +142,7 @@ def test_settings_accept_explicit_values_without_a_file(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("APP_ENV", "test")
 
-    settings = Settings(youtube_channel_id="UC_explicit", gemini_model="explicit-model")
+    settings = Settings(youtube_channel_id="UC_explicit", gemini_models=["explicit-model"])
 
     assert settings.youtube_channel_id == "UC_explicit"
-    assert settings.gemini_model == "explicit-model"
+    assert settings.gemini_models == ["explicit-model"]

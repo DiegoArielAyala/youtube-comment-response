@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
@@ -103,6 +103,19 @@ class StyleProfileSchema(BaseModel):
     spam_policy: str
     emoji_only_policy: str
     examples: list[str]
+
+    @field_validator("punctuation", mode="before")
+    @classmethod
+    def _punctuation_as_text(cls, value: object) -> object:
+        """The live model sometimes returns a structured dict: store it as text.
+
+        First real run (2026-12-23) answered ``{"exclamation": "frecuente"}``
+        while the prompt only says "rasgos de puntuación"; coercion keeps the
+        profile contract stable instead of failing the whole bootstrap.
+        """
+        if isinstance(value, dict):
+            return "; ".join(f"{key}: {item}" for key, item in value.items())
+        return value
 
 
 def extract_history(session: Session, channel_id: str, *, settings: Settings) -> int:
