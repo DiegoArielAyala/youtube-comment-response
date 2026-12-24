@@ -557,7 +557,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
   - Entregable: tokens HMAC, publicar/editar/rechazar/resolver/undo.
   - Seguridad (§11.5): el link del email abre la página de revisión y no ejecuta nada por `GET`; toda mutación es `POST` con token de acción válido y revisión de estado.
   - Aceptación: links expiran, son de un solo uso y están auditados; un `GET` sobre cualquier link de acción no publica, elimina ni aprueba.
-  - Cerrado con checkpoint del usuario 2026-12-24 (commit `57e5a8e`): `app/routes/review.py`
+  - Cerrado con checkpoint del usuario 2026-12-24 (commit `f7ac7fd`): `app/routes/review.py`
     (`GET /p/{token}` solo renderiza — página de confirmación con el
     comentario, el borrador y un `textarea` para edit; página de resultado
     con el estado y el botón Deshacer — y **no escribe una sola fila**;
@@ -752,7 +752,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
   `cdf8bfa`, `a36b6ed` y `142c78c`), 2.1 (`1c0d8b9`), 2.2 (`b6cb4d0`),
   2.3 (demo 10/10), 2.4, 2.5, **3.1** (demo de email real) y **3.2**
   (demo de links contra el servidor dev) — 2.3/2.4/2.5/3.1 con checkpoint
-  el 2026-12-23 y 3.2 el 2026-12-24; commit `57e5a8e` (3.1+3.2, sin push).
+  el 2026-12-23 y 3.2 el 2026-12-24; commit `f7ac7fd` (3.1+3.2, sin push).
 - **Abiertas:** 0.1 (cuenta Oracle Cloud), 3 (3.3 y 3.4), 4 y 5.
 
 **Pendientes de las fases ya cerradas:**
@@ -785,7 +785,7 @@ CSRF, rate limit, lista de borradores y acciones por `POST`; la edición del
 perfil de estilo diferida desde 2.2 se conecta ahí).
 
 Checkpoints recibidos: 2.3, 2.4, 2.5 y 3.1 el 2026-12-23; **3.2 el
-2026-12-24** (commit `57e5a8e`, sin push). La evaluación humana de estilo
+2026-12-24** (commit `f7ac7fd`, sin push). La evaluación humana de estilo
 de los 10 borradores quedó cubierta por el checkpoint de 2.3. La
 preparación de la Fase 3 (§7.0) se
 hizo el mismo día con la aprobación de la opción A.
