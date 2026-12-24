@@ -501,7 +501,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - [x] **2.3 Generación**
   - Entregable: prompt, esquema JSON, few-shot, categorías.
   - Aceptación: borradores coherentes con el estilo en 10 casos de prueba.
-  - Cerrado 2026-12-23 (pendiente de checkpoint): `app/generate.py` (prompt
+  - Cerrado con checkpoint del usuario 2026-12-23: `app/generate.py` (prompt
     con presupuesto de caracteres, `ReplySchema`, few-shot por idioma y
     recencia, categorías con precedencia emoji-only local > modelo, spam en
     una sola llamada — decisión 2026-12-23); CLI `draft [--limit N]
@@ -515,7 +515,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - [x] **2.4 Feedback loop**
   - Entregable: captura de diffs, job de actualización, versionado y revert.
   - Aceptación: tras N ediciones, el perfil cambia y se puede revertir.
-  - Cerrado 2026-12-23 (pendiente de checkpoint): `record_edit()` captura
+  - Cerrado con checkpoint del usuario 2026-12-23: `record_edit()` captura
     `text_edited` + ejemplo `edited` + `AuditLog` (decisión A1/C); 
     `refresh_profile_if_due()` recalcula con 1 llamada a las 10 ediciones o
     7 días, solo si hay ediciones nuevas desde la versión más reciente;
@@ -525,7 +525,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - [x] **2.5 Prompt injection**
   - Entregable: delimitación, instrucciones defensivas, validación de esquema.
   - Aceptación: comentarios maliciosos no alteran estructura ni comportamiento.
-  - Cerrado 2026-12-23 (pendiente de checkpoint): sanitización del comentario
+  - Cerrado con checkpoint del usuario 2026-12-23: sanitización del comentario
     en `build_prompt()` — `<` escapado a `&lt;` (nadie cierra/abre secciones
     desde el comentario) y categorías Unicode `Cc/Cf/Co/Cs` eliminadas salvo
     `\n` (cero ancho, bidi, NUL); `ReplySchema` con topes `respuesta ≤ 1000`
@@ -534,13 +534,52 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
     completo con fake); suite 228 passed, `ruff` limpio.
 
 ### Fase 3 — Email y revisión
-- [ ] **3.1 Gmail SMTP**
+- [x] **3.1 Gmail SMTP**
   - Entregable: mailer + plantillas HTML/texto + 1 email por comentario.
   - Aceptación: llega a Gmail con botones correctos.
-- [ ] **3.2 Links y rutas de acción**
+  - Cerrado con checkpoint del usuario 2026-12-23 (email verificado en Gmail
+    con botones correctos): `app/mailer.py` con plantillas
+    Jinja2 (`email_draft.html`/`.txt`, autoescape en HTML) y `Mailer` con
+    factory SMTP inyectable (STARTTLS + login, credenciales vacías → `MailError`
+    antes de conectar); `send_pending_emails()` idempotente — cola por
+    `drafts.emailed_at`, solo borradores cuyo comentario sigue `drafted`,
+    límite `EMAIL_MAX_PER_RUN` (20) con el resto en cola, tokens
+    publish/resolve firmados con `app/tokens.py` (HMAC-SHA256, payload
+    `draft|action|channel|exp|nonce`, solo el hash en `approval_tokens`,
+    72 h) persistidos en la **misma transacción** que el envío (un fallo SMTP
+    deja el borrador en cola y sin tokens), `KILL_SWITCH` corta antes de
+    conectar, `Run.emails_sent` + `AuditLog`; CLI `mail [--limit N]`;
+    migración `d2d941e47bd0`. 43 tests (`test_tokens.py` + `test_mailer.py`),
+    suite 285 passed, ruff limpio. **Demo real:** 1 email enviado a Gmail con
+    `--limit 1` (SMTP aceptado, hashes en BD, auditoría y run completos) y
+    re-ejecución → `0 emails enviados` (idempotente).
+- [x] **3.2 Links y rutas de acción**
   - Entregable: tokens HMAC, publicar/editar/rechazar/resolver/undo.
   - Seguridad (§11.5): el link del email abre la página de revisión y no ejecuta nada por `GET`; toda mutación es `POST` con token de acción válido y revisión de estado.
   - Aceptación: links expiran, son de un solo uso y están auditados; un `GET` sobre cualquier link de acción no publica, elimina ni aprueba.
+  - Cerrado con checkpoint del usuario 2026-12-24 (commit `57e5a8e`): `app/routes/review.py`
+    (`GET /p/{token}` solo renderiza — página de confirmación con el
+    comentario, el borrador y un `textarea` para edit; página de resultado
+    con el estado y el botón Deshacer — y **no escribe una sola fila**;
+    `POST /p/{token}` es la única vía que muta) + `app/templates/review.html`
+    (autoescape) + middleware global `Referrer-Policy: no-referrer` en
+    `app/main.py`. El POST re-verifica firma → hash en BD → binding
+    `draft|canal|acción` → un solo uso → **revisión de estado** (comentario
+    sigue `drafted`, sin aprobación abierta) antes de consumir; consume el
+    token y registra `Decision` + `AuditLog` en la misma transacción.
+    Opción A: `publish` solo registra la aprobación (el comentario queda
+    `drafted`) y emite el link `undo` (TTL = `UNDO_WINDOW_MINUTES`, 5 min)
+    en el `Location` del 303; `resolve`/`reject` cambian el estado del
+    comentario; `edit` delega en `record_edit()` (2.4) y un texto vacío
+    devuelve 422 **sin** consumir el token; doble clic → 409 `ya fue usado`;
+    acción inválida → 409 `no permitida` + auditoría `action_rejected` sin
+    consumir el token. `sign_action` pasó de `ttl_hours` a `ttl:
+    timedelta` (el undo de 5 min no cabe en horas). 23 tests
+    (`tests/test_review.py`, incluye simulación de escáner: GET sobre todos
+    los links no muta nada), suite 308 passed, ruff limpio. **Demo real:**
+    servidor dev corriendo — GET×2 sin mutaciones, POST publish → 303 con
+    undo, repost → 409, undo → 303, segundo publish tras undo → 303,
+    token inválido/nunca emitido → 404.
 - [ ] **3.3 Panel + auth**
   - Entregable: panel, login admin, CSRF, rate limit.
   - Seguridad (§11.5): las acciones del panel (publicar, undo, rechazar, resolver) se ejecutan por `POST` con CSRF + token; las vistas `GET` solo muestran estado.
@@ -700,6 +739,8 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-23 | Prompt injection (2.5; decisiones 1 y 2 aprobadas): sanitización del comentario en `build_prompt()` — escapar `<` como `&lt;` (neutraliza cualquier etiqueta con la que el comentario intente abrir/cerrar secciones) y eliminar categorías Unicode `Cc/Cf/Co/Cs` salvo `\n` (caracteres de control, cero ancho y bidi), antes del truncado para que el presupuesto mida el texto saneado; `ReplySchema` con topes `respuesta ≤ 1000` y `idioma ≤ 16` como red delante de un modelo manipulado; demo de aceptación de 2.3 diferida por saturación de Gemini (503/timeout) |
 | 2026-12-23 | Cadena de modelos free-tier (2.3, decisión del usuario: "fallback + demo", Flash primero y Lite de respaldo): `GEMINI_MODELS` (lista ordenada, formato comma-separated en `.env` vía `NoDecode` + validador; vacío = error al arrancar) reemplaza a `GEMINI_MODEL`; `AIClient` recorre la cadena — 429 reintenta una vez en el mismo modelo (§7.2) y luego pasa al siguiente, cualquier otro error pasa al siguiente de una; **cada intento se contabiliza antes de llamarse** (topes diario/ciclo siguen cortando el fallback); `GenerationResult.model` y `Draft.model` guardan el modelo que respondió; `check_credentials.py` prueba la cadena entera; solo modelos free (billing nunca se activa → un id de pago respondería 403, §13) |
 | 2026-12-23 | Primer run real de 2.3 (hallazgos corregidos con aprobación): `AI_MAX_OUTPUT_TOKENS` 300→500 porque el perfil de estilo mide ~373 tokens y con 300 se truncaba (`finish_reason=MAX_TOKENS`, JSON roto); `StyleProfileSchema.punctuation` acepta dict y lo coerciona a texto (`"; ".join`) porque el modelo real devuelve estructura donde el prompt pide "rasgos de puntuación"; la demo corrió después: 10/10 categorías, perfil v1 activo |
+| 2026-12-23 | Email y links (3.1): cola de emails por `drafts.emailed_at` —1 email por comentario, se desencola en la **misma transacción** que sus tokens y su auditoría (fallo SMTP → borrador sigue en cola, sin tokens huérfanos); `app/tokens.py` se construyó en 3.1 porque los botones exigen links firmados (3.2 solo agrega las rutas): payload `draft\|action\|channel\|exp\|nonce` firmado con HMAC-SHA256 y únicamente su SHA-256 guardado en `approval_tokens`; SMTP con factory inyectable (`SMTP_HOST`/`SMTP_PORT`, default smtp.gmail.com:587) y settings `TOKEN_TTL_HOURS=72` / `EMAIL_MAX_PER_RUN=20` |
+| 2026-12-23 | Rutas de acción (3.2): `sign_action` usa `ttl: timedelta` en vez de `ttl_hours` (el link de undo dura `UNDO_WINDOW_MINUTES`=5 y no cabe en horas); el undo se emite en el `Location` del 303 de publish con `?undo=` (solo su hash queda en `approval_tokens`); el `POST` parsea el body con `parse_qs` a mano para no sumar la dependencia `python-multipart`; `rate limit`/CSRF del panel quedan para 3.3; publicación real (`comments.insert`) queda plugueable para la Fase 4 detrás de la misma `Decision` (opción A) |
 
 ---
 
@@ -708,11 +749,11 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 **Estado del roadmap al 2026-12-23** (verificado con `git log`, `pytest` y revisión de archivos):
 
 - **Cerradas:** 0.2, 0.3, 0.4 (+ paso B), 1.1, 1.2, 1.3 (commits `c7b4287`,
-  `cdf8bfa`, `a36b6ed` y `142c78c`), 2.1 (`1c0d8b9`), 2.2 (`b6cb4d0`) y
-  2.3 (implementado y demo 10/10 el 2026-12-23, pendiente de checkpoint).
-- **Abiertas:** 0.1 (cuenta Oracle Cloud), 2.4 (implementado
-  2026-12-23, pendiente de checkpoint), 2.5 (implementado 2026-12-23,
-  pendiente de checkpoint), 3, 4 y 5.
+  `cdf8bfa`, `a36b6ed` y `142c78c`), 2.1 (`1c0d8b9`), 2.2 (`b6cb4d0`),
+  2.3 (demo 10/10), 2.4, 2.5, **3.1** (demo de email real) y **3.2**
+  (demo de links contra el servidor dev) — 2.3/2.4/2.5/3.1 con checkpoint
+  el 2026-12-23 y 3.2 el 2026-12-24; commit `57e5a8e` (3.1+3.2, sin push).
+- **Abiertas:** 0.1 (cuenta Oracle Cloud), 3 (3.3 y 3.4), 4 y 5.
 
 **Pendientes de las fases ya cerradas:**
 - 0.1: cuenta Oracle Cloud + VM + bucket + clave SSH (§19). La API key de
@@ -739,17 +780,15 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - Repo: todo pusheado a `origin/main` (2026-12-23): cierres de las fases 0.4,
   1.3, 2.1 (`1c0d8b9`) y 2.2 (`b6cb4d0`).
 
-**Siguiente paso:** cerrar 2.3, 2.4 y 2.5 con el checkpoint del usuario
-(2.3 quedó con demo 10/10 el 2026-12-23). Luego avanzar a **Fase 3 —
-Email y revisión**.
+**Siguiente paso:** **3.3 — Panel + auth** (login admin con Argon2, sesión,
+CSRF, rate limit, lista de borradores y acciones por `POST`; la edición del
+perfil de estilo diferida desde 2.2 se conecta ahí).
 
-1. Checkpoint del usuario sobre 2.3 (demo 10/10 + cadena de modelos
-   free-tier + correcciones del primer run), 2.4 (implementado
-   2026-12-23) y 2.5 (implementado 2026-12-23, sanitización + topes de
-   esquema).
-2. Evaluación humana de estilo sobre los 10 borradores del demo
-   (AGENTS.md §7).
-3. Preparación de la Fase 3 con explicación (AGENTS.md §7.0).
+Checkpoints recibidos: 2.3, 2.4, 2.5 y 3.1 el 2026-12-23; **3.2 el
+2026-12-24** (commit `57e5a8e`, sin push). La evaluación humana de estilo
+de los 10 borradores quedó cubierta por el checkpoint de 2.3. La
+preparación de la Fase 3 (§7.0) se
+hizo el mismo día con la aprobación de la opción A.
 
 **Regla vigente:** no se avanza de fase sin checkpoint; el código de negocio de
 publicación recién empieza en la Fase 4 y exige extender el allowlist con aprobación (§11.4).

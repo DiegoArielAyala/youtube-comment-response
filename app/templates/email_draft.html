@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Nuevo comentario en tu canal</title>
+</head>
+<body style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #222;">
+  <p><strong>{{ author_name }}</strong> comentó en <strong>{{ video_title }}</strong>:</p>
+  <blockquote style="border-left: 3px solid #ccc; margin: 0; padding-left: 12px;">{{ comment_text }}</blockquote>
+  <p><a href="{{ comment_url }}">Ver el comentario en YouTube</a></p>
+
+  <hr>
+  <p style="margin-bottom: 4px;">
+    <strong>Borrador propuesto</strong> — {{ category_label }}
+    {%- if language %} · idioma {{ language }}{% endif %}
+    {%- if confidence is not none %} · confianza {{ '%.2f'|format(confidence) }}{% endif %}
+  </p>
+  <blockquote style="border-left: 3px solid #4caf50; margin: 0; padding-left: 12px;">{{ draft_text }}</blockquote>
+
+  <p style="margin-top: 20px;">
+    <a href="{{ publish_url }}" style="background: #4caf50; color: #fff; padding: 10px 16px; text-decoration: none; border-radius: 6px;">✅ Publicar</a>
+    &nbsp;
+    <a href="{{ edit_url }}" style="background: #eee; color: #222; padding: 10px 16px; text-decoration: none; border-radius: 6px;">✏️ Editar</a>
+    &nbsp;
+    <a href="{{ resolve_url }}" style="background: #eee; color: #222; padding: 10px 16px; text-decoration: none; border-radius: 6px;">🚫 No responder</a>
+  </p>
+  <p style="font-size: 13px; color: #666;">
+    Publicar se puede deshacer durante {{ undo_minutes }} minutos.
+    Los links expiran en {{ ttl_hours }} horas y solo sirven una vez.
+  </p>
+</body>
+</html>

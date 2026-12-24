@@ -5,6 +5,8 @@
   key service (phase 1.1 acceptance criterion; plan §7.1 and §11.4).
 - ``python -m app.cli style-bootstrap`` extracts the youtuber's reply history
   and generates the versioned style profile v1 (phase 2.2; plan §8.1–§8.2).
+- ``python -m app.cli mail`` delivers one email per drafted comment still in
+  the mail queue (phase 3.1; plan §7.3 and §10.1).
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.enums import CommentStatus
 from app.generate import GenerationError, generate_draft
+from app.mailer import Mailer, MailError, send_pending_emails
 from app.models import Comment
 from app.style import (
     StyleError,
@@ -231,6 +234,48 @@ def cmd_draft(
     return 0
 
 
+def cmd_mail(
+    *,
+    limit: int | None = None,
+    session: Session | None = None,
+    settings: Settings | None = None,
+    mailer: Mailer | None = None,
+) -> int:
+    """Send the queued draft emails, one per comment (plan §7.3, §10.1).
+
+    Idempotent by construction: a draft is only dequeued together with its
+    delivered email, so rerunning the command never duplicates a send. The
+    mailer is injected in tests; production talks STARTTLS to Gmail.
+    """
+    settings = settings or get_settings()
+    if not settings.youtube_channel_id:
+        print("YOUTUBE_CHANNEL_ID is missing from .env", file=sys.stderr)
+        return 1
+    if settings.kill_switch:
+        print("kill switch activo: no se envían emails")
+        return 0
+
+    own_session = session is None
+    session = session or SessionLocal()
+    try:
+        stats = send_pending_emails(
+            session,
+            settings,
+            channel_id=settings.youtube_channel_id,
+            mailer=mailer or Mailer(settings),
+            limit=limit,
+        )
+    except MailError as exc:
+        print(f"envío falló: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if own_session:
+            session.close()
+
+    print(f"{stats.sent} emails enviados, {stats.pending} pendientes")
+    return 0
+
+
 def cmd_style_refresh(
     *,
     session: Session | None = None,
@@ -320,6 +365,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     draft_parser.add_argument(
         "--comment-id", help="draft only this comment id (must be new)"
     )
+    mail_parser = subparsers.add_parser(
+        "mail", help="send one email per drafted comment still in the queue"
+    )
+    mail_parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="maximum emails this run (default: EMAIL_MAX_PER_RUN)",
+    )
     subparsers.add_parser(
         "style-refresh",
         help="refresh the style profile when the edit feedback loop is due",
@@ -339,6 +393,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_style_bootstrap()
     if args.command == "draft":
         return cmd_draft(limit=args.limit, comment_id=args.comment_id)
+    if args.command == "mail":
+        return cmd_mail(limit=args.limit)
     if args.command == "style-refresh":
         return cmd_style_refresh()
     if args.command == "style-revert":

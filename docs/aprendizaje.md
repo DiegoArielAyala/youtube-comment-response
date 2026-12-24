@@ -29,6 +29,12 @@ específicos o descripciones extensas.
 | Coerción de tipos en esquemas Pydantic | Un validador acepta la forma que el modelo realmente devuelve (dict) y la convierte al contrato del esquema (string) en vez de fallar el pipeline entero (Fase 2.3) | Aprendido |
 | Settings complejos desde variables de entorno | pydantic-settings decodifica listas como JSON; `NoDecode` + validador permite el formato `a,b` legible en los `.env` (Fase 2.3) | Aprendido |
 | Prompt injection | Un comentario con instrucciones engañosas intenta manipular al modelo; se defiende delimitándolo como dato no confiable, escapando sus etiquetas y saneando caracteres de control, más la validación del esquema de salida (Fase 2.5) | Aprendido |
-| Tokens firmados HMAC | Links de acción firmados con secreto, de un solo uso y con expiración, para que solo el dueño pueda publicar (Fase 3.2) | Pendiente |
+| Tokens firmados HMAC | Links de acción firmados con HMAC-SHA256 (payload + firma) y expiración; solo se guarda el hash en la BD, nunca el link usable (Fase 3.1; el un solo uso y las rutas llegan en 3.2) | Aprendido |
+| SMTP con STARTTLS | Protocolo de envío de correo: conexión al puerto 587, cifrado con STARTTLS y login con la App Password de Gmail (Fase 3.1) | Aprendido |
+| Email multipart (HTML + texto) | Un email lleva dos versiones del mismo contenido (`multipart/alternative`): HTML con botones y texto plano de respaldo para cualquier cliente (Fase 3.1) | Aprendido |
+| Autoescape en plantillas | Jinja2 escapa por defecto `<`, `>` y `&` en HTML: el texto del comentario no puede inyectar marcado en el email (Fase 3.1) | Aprendido |
+| Dependencias de FastAPI (`Depends` / `Annotated`) | Inyección de dependencias: la ruta pide `Session`/`Settings` y FastAPI los entrega; con `Annotated[X, Depends(f)]` se evita el flag B008 de ruff y los tests siguen pudiendo sobreescribirlos con `dependency_overrides` (Fase 3.2) | Aprendido |
+| Middleware HTTP | Capa intermedia que envuelve cada petición/response de la app: la usamos para poner `Referrer-Policy: no-referrer` en todas las respuestas, sin repetirlo en cada ruta (§11.5, Fase 3.2) | Aprendido |
+| Redirect 303 (See Other) | Tras un `POST` exitoso el servidor responde 303 y el navegador hace un `GET` a la página de resultado: evita re-enviar el formulario al recargar (Fase 3.2) | Aprendido |
 | Hashing de contraseñas (Argon2) | Guarda la contraseña admin solo como hash irreversible; verificarla compara en vez de recuperarla (Fase 3.3) | Pendiente |
 | Scheduler (APScheduler) | Ejecuta el ciclo de revisión cada 30–60 min dentro del proceso, con lock para evitar ciclos solapados (Fase 5.1) | Pendiente |

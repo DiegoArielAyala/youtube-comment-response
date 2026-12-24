@@ -1,10 +1,11 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 
 from app.ai import ensure_free_tier
 from app.config import get_settings
+from app.routes.review import router as review_router
 
 
 @asynccontextmanager
@@ -15,6 +16,17 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="YouTube Comment Responder", lifespan=lifespan)
+app.include_router(review_router)
+
+
+@app.middleware("http")
+async def _no_referrer(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    # Plan §11.5: pages carrying action tokens must not leak their URLs.
+    response = await call_next(request)
+    response.headers["referrer-policy"] = "no-referrer"
+    return response
 
 
 @app.get("/health")

@@ -1,0 +1,16 @@
+Nuevo comentario de {{ author_name }} — {{ video_title }}
+
+{{ comment_text }}
+
+Ver el comentario: {{ comment_url }}
+
+Borrador propuesto ({{ category_label }}{% if language %}, {{ language }}{% endif %}{% if confidence is not none %}, confianza {{ '%.2f'|format(confidence) }}{% endif %}):
+
+{{ draft_text }}
+
+Publicar: {{ publish_url }}
+Editar: {{ edit_url }}
+No responder: {{ resolve_url }}
+
+Publicar se puede deshacer durante {{ undo_minutes }} minutos. Los links expiran en
+{{ ttl_hours }} horas y solo sirven una vez.

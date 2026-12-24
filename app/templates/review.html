@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Revisar comentario</title>
+</head>
+<body style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #222;">
+  {% if used %}
+    <h1>Decisión registrada</h1>
+    <p>Este link ya fue usado. Resultado: <strong>{{ outcome }}</strong>.</p>
+    {% if undo_url %}
+      <form method="post" action="/p/{{ undo_url }}">
+        <button type="submit"
+                style="background: #ff9800; color: #fff; padding: 10px 16px; border: 0; border-radius: 6px; cursor: pointer;">
+          Deshacer
+        </button>
+      </form>
+      <p style="font-size: 13px; color: #666;">
+        Puedes deshacer durante {{ undo_minutes }} minutos.
+      </p>
+    {% endif %}
+  {% else %}
+    <p><strong>{{ author_name }}</strong> comentó en <strong>{{ video_title }}</strong>:</p>
+    <blockquote style="border-left: 3px solid #ccc; margin: 0; padding-left: 12px;">{{ comment_text }}</blockquote>
+    <p><a href="{{ comment_url }}">Ver el comentario en YouTube</a></p>
+
+    <hr>
+    <p style="margin-bottom: 4px;"><strong>Borrador propuesto</strong></p>
+    <blockquote style="border-left: 3px solid #4caf50; margin: 0; padding-left: 12px;">{{ draft_text }}</blockquote>
+
+    <form method="post" action="/p/{{ token }}" style="margin-top: 20px;">
+      {% if is_edit %}
+        <textarea name="text" rows="4" cols="56"
+                  style="width: 100%; box-sizing: border-box; font: inherit;">{{ draft_text }}</textarea>
+        <br><br>
+      {% endif %}
+      <button type="submit"
+              style="background: #4caf50; color: #fff; padding: 10px 16px; border: 0; border-radius: 6px; cursor: pointer;">
+        Confirmar
+      </button>
+    </form>
+    <p style="font-size: 13px; color: #666;">
+      Ninguna acción se ejecuta sin que confirmes (o pulses Deshacer después).
+    </p>
+  {% endif %}
+</body>
+</html>

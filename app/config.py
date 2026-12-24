@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     gmail_user: str = ""
     gmail_app_password: str = ""
     email_to: str = ""
+    # Gmail SMTP (plan §7.3): STARTTLS on 587; overridable for tests/local relays.
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
 
     admin_password: str = ""
     admin_password_hash: str = ""
@@ -111,6 +114,10 @@ class Settings(BaseSettings):
     ai_backoff_seconds: float = 2.0
     scheduler_interval_minutes: int = 30
     undo_window_minutes: int = 5
+    # Action links expire after 72 h (plan §10.2) and one run caps its own
+    # batch so a comment flood cannot turn into an email flood (plan §7.3).
+    token_ttl_hours: int = 72
+    email_max_per_run: int = 20
     style_bootstrap_max_examples: int = 200
     style_fewshot_examples: int = 8
     # Feedback loop (plan §8.4): refresh the profile every N edits or N days,

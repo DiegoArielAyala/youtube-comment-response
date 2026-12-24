@@ -115,6 +115,9 @@ APP_ENV=dev python -m app.cli draft --limit 10
 APP_ENV=dev python -m app.cli style-refresh
 APP_ENV=dev python -m app.cli style-revert
 
+# Envío de emails de borradores — 1 por comentario, cola por drafts.emailed_at
+APP_ENV=dev python -m app.cli mail --limit 10
+
 # Verificación de credenciales (1 lectura YouTube + 1 Gemini + login SMTP)
 APP_ENV=dev python scripts/check_credentials.py
 
@@ -303,6 +306,8 @@ Crear al inicio de la fase correspondiente, no antes:
 | 2026-12-21 | Config por entorno (paso 0.4): `APP_ENV` (`dev`/`prod`/`test`) **desde el shell** elige `.env.dev`/`.env.prod` (en `test`, ningún archivo); ausente/desconocido = no arranca; DB separada (`data/dev.db` / `data/app.db`); `.env` eliminado |
 | 2026-12-22 | Metodología de aprendizaje: explicación de preparación por fase (con decisiones ya tomadas y restricciones, sin reabrirlas), decisiones técnicas clasificadas (ya documentadas / pendientes / nuevas) con aprobación del usuario, y registro de conceptos en `docs/aprendizaje.md` (§7) |
 | 2026-12-23 | Cadena de modelos free-tier (aprobada por el usuario): `GEMINI_MODELS` ordenada (Flash primero, Lite de respaldo) reemplaza a `GEMINI_MODEL`; `AIClient` pasa al siguiente modelo ante cualquier fallo (429 reintenta una vez en el mismo antes), cada intento cuenta contra los topes antes de llamarse, `Draft.model` registra quién respondió; demo 2.3 = 10/10 categorías |
+| 2026-12-23 | Email y links (3.1): cola por `drafts.emailed_at` con desencolado atómico (envío + tokens + auditoría en la misma transacción); `app/tokens.py` (HMAC-SHA256, solo hash en BD) construido en 3.1 porque los botones del email exigen links firmados — 3.2 solo agrega las rutas; SMTP con factory inyectable y topes `TOKEN_TTL_HOURS=72` / `EMAIL_MAX_PER_RUN=20` |
+| 2026-12-23 | Rutas de acción (3.2): `GET /p/{token}` solo muestra (página de revisión/resultado) y nunca escribe; `POST` es la única vía que muta, con re-verificación total (firma → hash → binding → un solo uso → estado) antes de consumir; `sign_action` con `ttl: timedelta` (undo = `UNDO_WINDOW_MINUTES`); undo emitido en el `Location` del 303 con solo-hash en BD; body parseado a mano (sin `python-multipart`); en Fase 3 `publish` solo registra la `Decision` (opción A); `rate limit`/CSRF quedan para 3.3 |
 
 ---
 

@@ -139,6 +139,8 @@ class Draft(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, server_default=func.now()
     )
+    # One email per comment (plan §10.1): null means "still queued for mail".
+    emailed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     __table_args__ = (Index("ix_drafts_channel_created_at", "channel_id", "created_at"),)
 
