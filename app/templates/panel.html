@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Panel — Borradores pendientes</title>
+</head>
+<body style="font-family: sans-serif; max-width: 700px; margin: 0 auto; color: #222;">
+  <header style="display: flex; justify-content: space-between; align-items: center;">
+    <h1>Borradores pendientes</h1>
+    <form method="post" action="/panel/logout">
+      <button type="submit"
+              style="background: #eee; color: #222; padding: 6px 12px; border: 0; border-radius: 6px; cursor: pointer;">
+        Salir
+      </button>
+    </form>
+  </header>
+
+  {% if not drafts %}
+    <p>No hay comentarios pendientes de revisión.</p>
+  {% endif %}
+
+  <ul style="list-style: none; padding: 0;">
+    {% for item in drafts %}
+      <li style="border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin-bottom: 12px;">
+        <p style="margin: 0 0 6px;">
+          <strong>{{ item.comment.author_name }}</strong>
+          en <strong>{{ item.video_title }}</strong>
+        </p>
+        <blockquote style="border-left: 3px solid #ccc; margin: 0 0 6px; padding-left: 10px;">{{ item.comment.text }}</blockquote>
+        <blockquote style="border-left: 3px solid #4caf50; margin: 0 0 8px; padding-left: 10px;">{{ item.draft.text_edited or item.draft.text_original }}</blockquote>
+        <a href="/panel/drafts/{{ item.draft.id }}"
+           style="background: #4caf50; color: #fff; padding: 8px 14px; text-decoration: none; border-radius: 6px;">
+          Revisar
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+</body>
+</html>

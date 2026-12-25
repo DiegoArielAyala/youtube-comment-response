@@ -580,10 +580,35 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
     servidor dev corriendo — GET×2 sin mutaciones, POST publish → 303 con
     undo, repost → 409, undo → 303, segundo publish tras undo → 303,
     token inválido/nunca emitido → 404.
-- [ ] **3.3 Panel + auth**
+- [x] **3.3 Panel + auth**
   - Entregable: panel, login admin, CSRF, rate limit.
   - Seguridad (§11.5): las acciones del panel (publicar, undo, rechazar, resolver) se ejecutan por `POST` con CSRF + token; las vistas `GET` solo muestran estado.
   - Aceptación: sin sesión no se accede; acciones protegidas; ningún `GET` del panel modifica datos.
+  - Cerrado con checkpoint del usuario 2026-12-25 (login probado en el
+    navegador; scope (a) y decisiones (a)/(a)/(a) aprobados): `app/auth.py` — password Argon2id
+    (`argon2-cffi`, ya en el stack §3; hash vacío = login cerrado), sesión
+    **stateless** HMAC firmada con `SESSION_SECRET` (cookie `panel_session`,
+    HttpOnly + SameSite=lax + Secure solo si `BASE_URL` es https, TTL
+    `SESSION_TTL_HOURS=12`) y rate limit **en memoria** por IP
+    (`LOGIN_MAX_ATTEMPTS=5` / `LOGIN_LOCKOUT_MINUTES=15`, 429 incluso con la
+    contraseña correcta). `app/actions.py` (REFACTOR): la máquina de
+    estados compartida por links y panel — misma re-verificación de estado,
+    `Decision` + `AuditLog` (actor `link` o `panel`) y opción A; `review.py`
+    delega sin cambiar su comportamiento. `app/routes/panel.py`:
+    `GET/POST /panel/login`, `POST /panel/logout`, `GET /panel` (pendientes
+    cuyo comentario sigue `drafted`), `GET /panel/drafts/{id}` (detalle +
+    historial) y 5 `POST .../publish|resolve|reject|undo|edit` con CSRF
+    derivado de la sesión (`HMAC(session_secret, "csrf|"|sesión)`);
+    `LoginRequired` → GET redirige a login, POST responde 403; las URLs de
+    acción por `GET` responden **405**. Nuevo settings `SESSION_TTL_HOURS`
+    / `LOGIN_MAX_ATTEMPTS` / `LOGIN_LOCKOUT_MINUTES`. 25 tests
+    (`tests/test_panel.py`, incluye barrido GET que no muta y CSRF ajeno →
+    403), suite **333 passed**, ruff limpio. **Demo real:** sin sesión →
+    303 login; login malo → 401, bueno → 303 + cookie HttpOnly; lista y
+    detalle OK; GET de acción → 405; POST sin CSRF → 403, con CSRF → 303
+    (`Decision publish` actor `panel`), repetido → 409; undo → 303; logout →
+    cookie borrada. Nota: `uv sync` sin `--extra dev` desinstala
+    pytest/ruff/httpx (usar `uv sync --extra dev`).
 - [ ] **3.4 Tailscale Serve**
   - Entregable: acceso privado desde PC y celular.
   - Aceptación: link de email funciona desde el teléfono en la tailnet.
@@ -741,6 +766,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-23 | Primer run real de 2.3 (hallazgos corregidos con aprobación): `AI_MAX_OUTPUT_TOKENS` 300→500 porque el perfil de estilo mide ~373 tokens y con 300 se truncaba (`finish_reason=MAX_TOKENS`, JSON roto); `StyleProfileSchema.punctuation` acepta dict y lo coerciona a texto (`"; ".join`) porque el modelo real devuelve estructura donde el prompt pide "rasgos de puntuación"; la demo corrió después: 10/10 categorías, perfil v1 activo |
 | 2026-12-23 | Email y links (3.1): cola de emails por `drafts.emailed_at` —1 email por comentario, se desencola en la **misma transacción** que sus tokens y su auditoría (fallo SMTP → borrador sigue en cola, sin tokens huérfanos); `app/tokens.py` se construyó en 3.1 porque los botones exigen links firmados (3.2 solo agrega las rutas): payload `draft\|action\|channel\|exp\|nonce` firmado con HMAC-SHA256 y únicamente su SHA-256 guardado en `approval_tokens`; SMTP con factory inyectable (`SMTP_HOST`/`SMTP_PORT`, default smtp.gmail.com:587) y settings `TOKEN_TTL_HOURS=72` / `EMAIL_MAX_PER_RUN=20` |
 | 2026-12-23 | Rutas de acción (3.2): `sign_action` usa `ttl: timedelta` en vez de `ttl_hours` (el link de undo dura `UNDO_WINDOW_MINUTES`=5 y no cabe en horas); el undo se emite en el `Location` del 303 de publish con `?undo=` (solo su hash queda en `approval_tokens`); el `POST` parsea el body con `parse_qs` a mano para no sumar la dependencia `python-multipart`; `rate limit`/CSRF del panel quedan para 3.3; publicación real (`comments.insert`) queda plugueable para la Fase 4 detrás de la misma `Decision` (opción A) |
+| 2026-12-24 | Panel + auth (3.3; scope y decisiones (a)/(a)/(a) aprobados): sesión **stateless** HMAC (`SESSION_SECRET`, cookie HttpOnly/SameSite=lax/Secure solo bajo https, `SESSION_TTL_HOURS=12`) en vez de tabla de sesiones; rate limit **en memoria** por IP (`LOGIN_MAX_ATTEMPTS`/`LOGIN_LOCKOUT_MINUTES`, 429 con cualquier contraseña dentro de la ventana); `argon2-cffi` agregado a `pyproject.toml` (ya estaba en el stack §3, solo faltaba declararlo); la máquina de estados se extrajo a `app/actions.py` compartida por links y panel (actor `link`/`panel` en la auditoría); CSRF = `HMAC(session_secret, "csrf"|sesión)` validado en todo `POST`; editor de estilo en el panel diferido a 3.3b |
 
 ---
 
@@ -750,10 +776,12 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 
 - **Cerradas:** 0.2, 0.3, 0.4 (+ paso B), 1.1, 1.2, 1.3 (commits `c7b4287`,
   `cdf8bfa`, `a36b6ed` y `142c78c`), 2.1 (`1c0d8b9`), 2.2 (`b6cb4d0`),
-  2.3 (demo 10/10), 2.4, 2.5, **3.1** (demo de email real) y **3.2**
-  (demo de links contra el servidor dev) — 2.3/2.4/2.5/3.1 con checkpoint
-  el 2026-12-23 y 3.2 el 2026-12-24; commit `f7ac7fd` (3.1+3.2, sin push).
-- **Abiertas:** 0.1 (cuenta Oracle Cloud), 3 (3.3 y 3.4), 4 y 5.
+  2.3 (demo 10/10), 2.4, 2.5, **3.1** (demo de email real), **3.2**
+  (demo de links) y **3.3** (login + acciones, probado en el navegador) —
+  2.3/2.4/2.5/3.1 con checkpoint el 2026-12-23, 3.2 el 2026-12-24 y 3.3 el
+  2026-12-25; 3.1+3.2 en `f7ac7fd`, 3.3 en un commit propio (2026-12-25).
+- **Abiertas:** 0.1 (cuenta Oracle Cloud), 3 (3.3b editor de estilo y
+  3.4 Tailscale Serve), 4 y 5.
 
 **Pendientes de las fases ya cerradas:**
 - 0.1: cuenta Oracle Cloud + VM + bucket + clave SSH (§19). La API key de
@@ -780,14 +808,16 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - Repo: todo pusheado a `origin/main` (2026-12-23): cierres de las fases 0.4,
   1.3, 2.1 (`1c0d8b9`) y 2.2 (`b6cb4d0`).
 
-**Siguiente paso:** **3.3 — Panel + auth** (login admin con Argon2, sesión,
-CSRF, rate limit, lista de borradores y acciones por `POST`; la edición del
-perfil de estilo diferida desde 2.2 se conecta ahí).
+**Siguiente paso:** **3.3b — Editor de perfil de estilo en el panel**
+(diferido desde 2.2: contador y vista previa, §10.4) y luego **3.4 —
+Tailscale Serve** para cerrar la Fase 3.
 
-Checkpoints recibidos: 2.3, 2.4, 2.5 y 3.1 el 2026-12-23; **3.2 el
-2026-12-24** (commit `f7ac7fd`, sin push). La evaluación humana de estilo
-de los 10 borradores quedó cubierta por el checkpoint de 2.3. La
-preparación de la Fase 3 (§7.0) se
+Checkpoints recibidos: 2.3, 2.4, 2.5 y 3.1 el 2026-12-23; 3.2 el
+2026-12-24; **3.3 el 2026-12-25** (login probado en el navegador). 3.1+3.2
+commiteados en `f7ac7fd` y 3.3 en un commit propio; ambos pusheados a
+`origin/main` (2026-12-25). La evaluación
+humana de estilo de los 10 borradores quedó cubierta por el checkpoint de
+2.3. La preparación de la Fase 3 (§7.0) se
 hizo el mismo día con la aprobación de la opción A.
 
 **Regla vigente:** no se avanza de fase sin checkpoint; el código de negocio de

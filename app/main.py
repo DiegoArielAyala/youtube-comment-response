@@ -4,7 +4,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 
 from app.ai import ensure_free_tier
+from app.auth import LoginRequired
 from app.config import get_settings
+from app.routes.panel import login_required_handler
+from app.routes.panel import router as panel_router
 from app.routes.review import router as review_router
 
 
@@ -17,6 +20,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="YouTube Comment Responder", lifespan=lifespan)
 app.include_router(review_router)
+app.include_router(panel_router)
+# No valid session: GET falls back to the login form, a POST is forbidden.
+app.add_exception_handler(LoginRequired, login_required_handler)
 
 
 @app.middleware("http")

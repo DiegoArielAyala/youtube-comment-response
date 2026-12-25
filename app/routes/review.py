@@ -6,15 +6,14 @@ used one) and never writes a single row — so a mail or security scanner that
 opens every link in the inbox cannot approve, resolve or consume anything.
 
 A ``POST`` is the only mutation path. It re-verifies the token (signature,
-structure, expiry, database hash, binding), re-checks the comment state
-before consuming anything, and records the decision. In Phase 3 the publish
-action only *records* the approval (option A, decision 2026-12-23): the real
-``comments.insert`` lands in Phase 4 behind the same interface.
+structure, expiry, database hash, binding) and then delegates to
+``app.actions.execute_action``, which re-checks the comment state and
+records the decision. The panel (step 3.3) goes through the same function,
+so both front doors behave identically.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
 from typing import Annotated, Any
 from urllib.parse import parse_qs
 
@@ -25,12 +24,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import tokens
+from app.actions import ActionError, execute_action
 from app.clock import utcnow
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.enums import Action, CommentStatus
-from app.models import ApprovalToken, AuditLog, Comment, Decision, Draft, Video
-from app.style import EditError, record_edit
+from app.enums import Action
+from app.models import ApprovalToken, Comment, Draft, Video
 
 router = APIRouter()
 
@@ -119,80 +118,22 @@ async def run_action(
     fields = parse_qs((await request.body()).decode("utf-8", errors="replace"))
     text = fields.get("text", [""])[0]
 
-    if payload.action is Action.EDIT and not text.strip():
-        # Validation before any write: a blank edit changes nothing at all,
-        # not even the token (the action never happened).
-        return _page("<p>El texto no puede estar vacío.</p>", status_code=422)
-
-    reason = _state_error(payload.action, draft, comment, session)
-    if reason is not None:
-        # Re-check the state right before consuming: the comment may have
-        # been resolved from another email between the two requests (§11.5).
-        session.add(
-            AuditLog(
-                channel_id=draft.channel_id,
-                actor="link",
-                action="action_rejected",
-                entity="draft",
-                entity_id=str(draft.id),
-                meta={"action": payload.action, "reason": reason},
-            )
-        )
-        session.commit()
-        return _page(f"<p>Acción no permitida: {reason}.</p>", status_code=409)
-
-    now = utcnow()
-    row.used_at = now
     try:
-        if payload.action is Action.EDIT:
-            # Commits the edit itself (style feedback loop, plan §8.4).
-            record_edit(session, draft, text)
-    except EditError as exc:
-        session.rollback()
-        return _page(f"<p>Edición no válida: {exc}.</p>", status_code=422)
-
-    session.add(
-        Decision(
-            draft_id=draft.id,
-            channel_id=draft.channel_id,
+        result = execute_action(
+            session,
+            draft=draft,
+            comment=comment,
             action=payload.action,
-            decided_at=now,
+            settings=settings,
+            actor="link",
+            consume=row,
+            text=text,
         )
-    )
-    if payload.action is Action.PUBLISH:
-        # Option A (2026-12-23): the approval is recorded; Phase 4 plugs in
-        # the real YouTube publish behind the same decision.
-        session.add(
-            AuditLog(
-                channel_id=draft.channel_id,
-                actor="link",
-                action="publish",
-                entity="draft",
-                entity_id=str(draft.id),
-                meta={"comment_id": draft.comment_id},
-            )
-        )
-        undo_url = _mint_undo(session, draft=draft, settings=settings, now=now)
-        session.commit()
-        return RedirectResponse(f"/p/{token}?undo={undo_url}", status_code=303)
+    except ActionError as exc:
+        return _page(f"<p>{exc.reason}</p>", status_code=exc.status_code)
 
-    if payload.action is Action.RESOLVE:
-        comment.status = CommentStatus.RESOLVED
-    elif payload.action is Action.REJECT:
-        comment.status = CommentStatus.REJECTED
-    if payload.action in (Action.RESOLVE, Action.REJECT, Action.UNDO):
-        # publish has its own audit above and edit is audited by record_edit.
-        session.add(
-            AuditLog(
-                channel_id=draft.channel_id,
-                actor="link",
-                action=payload.action,
-                entity="draft",
-                entity_id=str(draft.id),
-                meta={"comment_id": draft.comment_id},
-            )
-        )
-    session.commit()
+    if payload.action is Action.PUBLISH:
+        return RedirectResponse(f"/p/{token}?undo={result.undo_token}", status_code=303)
     return RedirectResponse(f"/p/{token}", status_code=303)
 
 
@@ -240,70 +181,7 @@ def _video_title(video: Video | None, video_id: str) -> str:
     return video.title
 
 
-def _state_error(
-    action: Action, draft: Draft, comment: Comment, session: Session
-) -> str | None:
-    """Why ``action`` cannot run right now, or ``None`` when it can."""
-    if action is Action.UNDO:
-        if _approval_is_open(session, draft.id):
-            return None
-        return "no hay una aprobación abierta para deshacer"
-    if comment.status is not CommentStatus.DRAFTED:
-        # Re-verifying at execution time: the state may have changed since
-        # the email was sent (§11.5, plan §10.3).
-        return "el comentario ya no está en estado borrador"
-    if action is Action.PUBLISH and _approval_is_open(session, draft.id):
-        return "ya hay una aprobación abierta para este borrador"
-    return None
-
-
-def _approval_is_open(session: Session, draft_id: int) -> bool:
-    """True when the latest publish decision has not been undone."""
-    latest = session.scalar(
-        select(Decision)
-        .where(
-            Decision.draft_id == draft_id,
-            Decision.action.in_([Action.PUBLISH, Action.UNDO]),
-        )
-        .order_by(Decision.id.desc())
-        .limit(1)
-    )
-    return latest is not None and latest.action is Action.PUBLISH
-
-
-def _mint_undo(
-    session: Session, *, draft: Draft, settings: Settings, now: datetime
-) -> str:
-    """Sign the undo link that the publish result page will offer (§10.3).
-
-    Only the hash reaches the database: the usable link exists solely in the
-    redirect the human just asked for.
-    """
-    ttl = timedelta(minutes=settings.undo_window_minutes)
-    raw = tokens.sign_action(
-        draft_id=draft.id,
-        action=Action.UNDO,
-        channel_id=draft.channel_id,
-        secret=settings.hmac_secret,
-        now=now,
-        ttl=ttl,
-    )
-    session.add(
-        ApprovalToken(
-            draft_id=draft.id,
-            channel_id=draft.channel_id,
-            action=Action.UNDO,
-            token_hash=tokens.hash_token(raw),
-            expires_at=now + ttl,
-            created_at=now,
-        )
-    )
-    return raw
-
-
-def _valid_undo(
-    raw: str, draft: Draft, session: Session, settings: Settings
-) -> str:
+def _valid_undo(raw: str, draft: Draft, session: Session, settings: Settings) -> str:
     """The undo link to embed in the result page, or "" if unusable."""
     try:
         payload = tokens.verify_action(raw, secret=settings.hmac_secret, now=utcnow())

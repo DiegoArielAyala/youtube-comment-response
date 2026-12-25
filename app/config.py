@@ -106,6 +106,11 @@ class Settings(BaseSettings):
     session_secret: str = ""
     hmac_secret: str = ""
     fernet_key: str = ""
+    # Panel auth (plan §10.4, §11.1): stateless HMAC session cookie and an
+    # in-memory login rate limit (decision 2026-12-24: memory, not SQLite).
+    session_ttl_hours: int = 12
+    login_max_attempts: int = 5
+    login_lockout_minutes: int = 15
 
     ai_max_calls_per_day: int = 50
     ai_max_calls_per_run: int = 5
