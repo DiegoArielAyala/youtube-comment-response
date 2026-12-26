@@ -812,8 +812,8 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
   (demo de links) y **3.3** (login + acciones, probado en el navegador) —
   2.3/2.4/2.5/3.1 con checkpoint el 2026-12-23, 3.2 el 2026-12-24 y 3.3 el
   2026-12-25; 3.1+3.2 en `f7ac7fd`, 3.3 en un commit propio (2026-12-25).
-  **3.3b** (editor de estilo, demo 2026-12-26, checkpoint pendiente, sin
-  commit).
+  **3.3b** (editor de estilo, demo 2026-12-26, commit `ee378a3`, checkpoint
+  pendiente).
 - **Abiertas:** 0.1 (cuenta Oracle Cloud), 3 (3.4 Tailscale Serve), 4 y 5.
 
 **Pendientes de las fases ya cerradas:**
@@ -847,8 +847,9 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 Checkpoints recibidos: 2.3, 2.4, 2.5 y 3.1 el 2026-12-23; 3.2 el
 2026-12-24; **3.3 el 2026-12-25** (login probado en el navegador). 3.1+3.2
 commiteados en `f7ac7fd` y 3.3 en un commit propio; ambos pusheados a
-`origin/main` (2026-12-25). **3.3b demostrado el 2026-12-26, checkpoint
-pendiente (sin commit).** La evaluación
+`origin/main` (2026-12-25). **3.3b demostrado el 2026-12-26 y commiteado
+en `ee378a3` (pusheado junto con los pendientes; checkpoint pendiente).**
+La evaluación
 humana de estilo de los 10 borradores quedó cubierta por el checkpoint de
 2.3. La preparación de la Fase 3 (§7.0) se
 hizo el mismo día con la aprobación de la opción A.
