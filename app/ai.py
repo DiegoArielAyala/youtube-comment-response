@@ -207,11 +207,19 @@ class GeminiGenerator:
         return cls(Client(api_key=settings.gemini_api_key))
 
     def generate(self, *, prompt: str, model: str, max_output_tokens: int) -> GenerationResult:
+        config: dict[str, object] = {"max_output_tokens": max_output_tokens}
+        # Thinking shares the output budget: on 2026-12-26 flash spent 478 and
+        # ~1900 thinking tokens inside the cap and truncated the profile JSON
+        # (finish_reason=MAX_TOKENS). Disabling it makes the budget go entirely
+        # to the visible answer. ``*-lite`` rejects thinking_config with 400
+        # and never thinks anyway (verified live: thoughts_token_count=None).
+        if "lite" not in model:
+            config["thinking_config"] = {"thinking_budget": 0}
         try:
             response = self._client.models.generate_content(
                 model=model,
                 contents=prompt,
-                config={"max_output_tokens": max_output_tokens},
+                config=config,
             )
         except APIError as exc:
             raise GeneratorError(str(exc), status_code=exc.code) from exc

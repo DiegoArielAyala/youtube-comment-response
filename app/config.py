@@ -115,7 +115,11 @@ class Settings(BaseSettings):
     ai_max_calls_per_day: int = 50
     ai_max_calls_per_run: int = 5
     ai_max_input_chars: int = 1500
-    ai_max_output_tokens: int = 500
+    # On gemini-3.5-* the cap covers thinking + visible output: on 2026-12-26
+    # the profile prompt spent 478 thinking tokens inside a 500 budget and
+    # truncated the JSON (finish_reason=MAX_TOKENS). Still a low cap (§13),
+    # but big enough for thinking (~480) + the ~373-token profile.
+    ai_max_output_tokens: int = 2048
     ai_backoff_seconds: float = 2.0
     scheduler_interval_minutes: int = 30
     undo_window_minutes: int = 5

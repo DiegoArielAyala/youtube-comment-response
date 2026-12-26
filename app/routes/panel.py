@@ -9,6 +9,7 @@ no scanner or stray prefetch can approve anything from here either (§11.5).
 
 from __future__ import annotations
 
+import json
 from typing import Annotated
 from urllib.parse import parse_qs
 
@@ -20,12 +21,23 @@ from sqlalchemy.orm import Session
 
 from app import auth
 from app.actions import ActionError, execute_action
+from app.ai import AIClient, AiError, GeminiGenerator, GeneratorError
 from app.clock import utcnow
 from app.config import Settings
 from app.db import get_db
 from app.enums import Action, CommentStatus
-from app.models import Comment, Decision, Draft, Video
+from app.models import Comment, Decision, Draft, StyleProfile, Video
 from app.routes.review import settings_dependency
+from app.style import (
+    MissingActiveProfile,
+    NoPreviousProfile,
+    ProfileEditError,
+    ProfileUnchangedError,
+    StyleError,
+    recalculate_profile,
+    revert_profile,
+    save_manual_profile,
+)
 
 router = APIRouter()
 
@@ -72,7 +84,7 @@ async def login(request: Request, settings: PanelSettings) -> Response:
     now = utcnow()
     if not auth.login_allowed(ip, settings, now=now):
         return _page("<p>Demasiados intentos. Espera un poco.</p>", status_code=429)
-    fields = parse_qs((await request.body()).decode("utf-8", errors="replace"))
+    fields = await _fields_of(request)
     password = fields.get("password", [""])[0]
     if not auth.verify_password(settings.admin_password_hash, password):
         auth.register_failure(ip, settings, now=now)
@@ -150,6 +162,237 @@ def draft_detail(
     )
 
 
+# --- Perfil de estilo (3.3b; plan §10.4, §8.4) --------------------------------
+
+
+def style_ai_client(settings: PanelSettings) -> AIClient:
+    """Budgeted Gemini client for the recalculate buttons (plan §13).
+
+    Built per request so tests can swap the backend without touching the
+    wrapper: every panel call still goes through the ``AIClient`` caps.
+    """
+    return AIClient(settings, GeminiGenerator.from_settings(settings))
+
+
+StyleAiClient = Annotated[AIClient, Depends(style_ai_client)]
+
+# Whitelisted flash messages for ``?notice=``: the query is never echoed
+# back into the page (plan §11.1).
+_STYLE_NOTICES: dict[str, str] = {
+    "saved": "Perfil guardado: se creó una versión nueva con tu edición.",
+    "recalculated": "Perfil recalculado con IA: la versión nueva quedó activa.",
+    "no_edits": (
+        "Sin ediciones nuevas desde la última versión: no se gastó ninguna llamada."
+    ),
+    "reverted": "Se reactivó la versión anterior del perfil.",
+}
+
+# Spanish labels for the profile fields shown to the human (plan §6 schema).
+PROFILE_LABELS: dict[str, str] = {
+    "languages": "Idiomas",
+    "tone": "Tono",
+    "formality": "Formalidad y cercanía",
+    "humor": "Humor",
+    "length_distribution": "Distribución de longitud",
+    "greetings": "Saludos",
+    "sign_offs": "Despedidas",
+    "fillers": "Muletillas",
+    "punctuation": "Puntuación",
+    "emoji_palette": "Paleta de emojis",
+    "emoji_frequency": "Frecuencia de emojis",
+    "does": "Hace siempre",
+    "avoids": "Evita siempre",
+    "spam_policy": "Política ante spam",
+    "emoji_only_policy": "Política emoji-only",
+    "examples": "Ejemplos representativos",
+}
+
+
+def _display(value: object) -> str:
+    """One-line rendering of a profile value (mirrored by the preview JS)."""
+    if isinstance(value, list):
+        return " · ".join(_display(item) for item in value)
+    if isinstance(value, dict):
+        return ", ".join(f"{key}: {_display(item)}" for key, item in value.items())
+    return str(value)
+
+
+def _profile_rows(profile_json: dict[str, object]) -> list[tuple[str, str]]:
+    return [
+        (PROFILE_LABELS.get(key, key), _display(value))
+        for key, value in profile_json.items()
+    ]
+
+
+@router.get("/panel/style")
+def style_page(
+    request: Request,
+    token: PanelSession,
+    session: DbSession,
+    settings: PanelSettings,
+) -> Response:
+    """Read-only view of the active profile, its history and the editor."""
+    channel_id = settings.youtube_channel_id
+    active = session.scalar(
+        select(StyleProfile).where(
+            StyleProfile.channel_id == channel_id,
+            StyleProfile.active.is_(True),
+        )
+    )
+    history = list(
+        session.scalars(
+            select(StyleProfile)
+            .where(StyleProfile.channel_id == channel_id)
+            .order_by(StyleProfile.version.desc())
+        ).all()
+    )
+    notice = _STYLE_NOTICES.get(request.query_params.get("notice", ""), "")
+    pretty, rows = "", []
+    if active is not None:
+        pretty = json.dumps(active.profile_json, ensure_ascii=False, indent=2)
+        rows = _profile_rows(active.profile_json)
+    has_previous = active is not None and any(
+        row.version < active.version for row in history
+    )
+    return HTMLResponse(
+        _TEMPLATES.get_template("panel_style.html").render(
+            active=active,
+            history=history,
+            rows=rows,
+            pretty=pretty,
+            has_previous=has_previous,
+            notice=notice,
+            csrf=auth.csrf_for(token, settings),
+        )
+    )
+
+
+@router.post("/panel/style/edit")
+async def style_edit(
+    request: Request,
+    token: PanelSession,
+    session: DbSession,
+    settings: PanelSettings,
+) -> Response:
+    fields = await _fields_of(request)
+    denied = _csrf_denied(fields, token, settings)
+    if denied is not None:
+        return denied
+    try:
+        save_manual_profile(
+            session,
+            fields.get("profile", [""])[0],
+            channel_id=settings.youtube_channel_id,
+            actor="panel",
+        )
+    except (MissingActiveProfile, ProfileUnchangedError) as exc:
+        return _page(f"<p>{exc}</p>", status_code=409)
+    except ProfileEditError as exc:
+        return _page(f"<p>{exc}</p>", status_code=422)
+    return RedirectResponse("/panel/style?notice=saved", status_code=303)
+
+
+@router.post("/panel/style/revert")
+async def style_revert(
+    request: Request,
+    token: PanelSession,
+    session: DbSession,
+    settings: PanelSettings,
+) -> Response:
+    fields = await _fields_of(request)
+    denied = _csrf_denied(fields, token, settings)
+    if denied is not None:
+        return denied
+    try:
+        revert_profile(
+            session, channel_id=settings.youtube_channel_id, actor="panel"
+        )
+    except (MissingActiveProfile, NoPreviousProfile) as exc:
+        return _page(f"<p>{exc}</p>", status_code=409)
+    return RedirectResponse("/panel/style?notice=reverted", status_code=303)
+
+
+@router.post("/panel/style/refresh")
+async def style_refresh(
+    request: Request,
+    token: PanelSession,
+    session: DbSession,
+    settings: PanelSettings,
+    client: StyleAiClient,
+) -> Response:
+    fields = await _fields_of(request)
+    denied = _csrf_denied(fields, token, settings)
+    if denied is not None:
+        return denied
+    return _recalculate(session, settings, client, forced=False)
+
+
+@router.post("/panel/style/force-refresh")
+async def style_force_refresh(
+    request: Request,
+    token: PanelSession,
+    session: DbSession,
+    settings: PanelSettings,
+    client: StyleAiClient,
+) -> Response:
+    fields = await _fields_of(request)
+    denied = _csrf_denied(fields, token, settings)
+    if denied is not None:
+        return denied
+    return _recalculate(session, settings, client, forced=True)
+
+
+def _recalculate(
+    session: Session,
+    settings: Settings,
+    client: AIClient,
+    *,
+    forced: bool,
+) -> Response:
+    try:
+        profile = recalculate_profile(
+            session,
+            settings,
+            client,
+            channel_id=settings.youtube_channel_id,
+            forced=forced,
+            actor="panel",
+        )
+    except MissingActiveProfile as exc:
+        return _page(f"<p>{exc}</p>", status_code=409)
+    except AiError as exc:
+        # Wrapper messages are ours and the caps already refused the spend.
+        return _page(
+            f"<p>No se pudo recalcular el perfil: {exc}</p>", status_code=503
+        )
+    except GeneratorError:
+        # Upstream text can carry request details: never echo it (plan §11.1).
+        return _page(
+            "<p>Gemini no respondió. Intentá de nuevo más tarde.</p>",
+            status_code=502,
+        )
+    except StyleError as exc:
+        return _page(f"<p>{exc}</p>", status_code=422)
+    if profile is None:
+        return RedirectResponse("/panel/style?notice=no_edits", status_code=303)
+    return RedirectResponse("/panel/style?notice=recalculated", status_code=303)
+
+
+def _csrf_denied(
+    fields: dict[str, list[str]], token: str, settings: Settings
+) -> Response | None:
+    """403 when the session-bound CSRF token is missing or wrong (§11.5)."""
+    candidate = fields.get("csrf", [""])[0]
+    if not auth.csrf_matches(token, candidate, settings):
+        return _page("<p>Token CSRF inválido.</p>", status_code=403)
+    return None
+
+
+async def _fields_of(request: Request) -> dict[str, list[str]]:
+    """URL-decoded form body (parsed by hand: no python-multipart, §3.1)."""
+    return parse_qs((await request.body()).decode("utf-8", errors="replace"))
+
+
 # --- Actions (POST + CSRF + session; the only mutating path) -----------------
 
 
@@ -190,7 +433,7 @@ async def panel_edit(
     draft_id: int, request: Request, token: PanelSession,
     session: DbSession, settings: PanelSettings,
 ) -> Response:
-    fields = parse_qs((await request.body()).decode("utf-8", errors="replace"))
+    fields = await _fields_of(request)
     text = fields.get("text", [""])[0]
     return await _run(
         draft_id, Action.EDIT, request, token, session, settings, text=text
@@ -207,10 +450,10 @@ async def _run(
     text: str | None = None,
 ) -> Response:
     # CSRF first: an action URL alone must never be enough (plan §11.5).
-    fields = parse_qs((await request.body()).decode("utf-8", errors="replace"))
-    candidate = fields.get("csrf", [""])[0]
-    if not auth.csrf_matches(token, candidate, settings):
-        return _page("<p>Token CSRF inválido.</p>", status_code=403)
+    fields = await _fields_of(request)
+    denied = _csrf_denied(fields, token, settings)
+    if denied is not None:
+        return denied
 
     draft, comment, _video = _load(session, draft_id)
     try:

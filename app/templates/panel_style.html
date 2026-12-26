@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Panel — Perfil de estilo</title>
+</head>
+<body style="font-family: sans-serif; max-width: 700px; margin: 0 auto; color: #222;">
+  <p><a href="/panel">&larr; Volver a pendientes</a></p>
+  <h1>Perfil de estilo</h1>
+
+  {% if notice %}
+    <p style="background: #e8f5e9; border: 1px solid #a5d6a7; border-radius: 6px; padding: 10px;">{{ notice }}</p>
+  {% endif %}
+
+  {% if not active %}
+    <p>No hay un perfil de estilo activo para este canal. Corré
+      <code>python -m app.cli style-bootstrap</code> para extraer el historial
+      y crear la versión 1 (plan §8.1).</p>
+  {% else %}
+    <p>
+      Versión activa: <strong>v{{ active.version }}</strong>
+      · origen <strong>{{ active.source }}</strong>
+      · creada {{ active.created_at }} UTC
+    </p>
+
+    <h2>Perfil actual</h2>
+    <dl>
+      {% for label, value in rows %}
+        <dt style="font-weight: bold; margin-top: 8px;">{{ label }}</dt>
+        <dd style="margin: 2px 0 0 16px;">{{ value }}</dd>
+      {% endfor %}
+    </dl>
+
+    <hr>
+    <h2>Historial de versiones</h2>
+    <table style="border-collapse: collapse;">
+      <tr>
+        <th style="padding: 4px 12px 4px 0; text-align: left;">Versión</th>
+        <th style="padding: 4px 12px 4px 0; text-align: left;">Origen</th>
+        <th style="padding: 4px 12px 4px 0; text-align: left;">Creada (UTC)</th>
+        <th style="padding: 4px 0; text-align: left;">Estado</th>
+      </tr>
+      {% for row in history %}
+        <tr>
+          <td style="padding: 4px 12px 4px 0;">v{{ row.version }}</td>
+          <td style="padding: 4px 12px 4px 0;">{{ row.source }}</td>
+          <td style="padding: 4px 12px 4px 0;">{{ row.created_at }}</td>
+          <td style="padding: 4px 0;">{% if row.active %}activa{% else %}—{% endif %}</td>
+        </tr>
+      {% endfor %}
+    </table>
+    {% if has_previous %}
+      <form method="post" action="/panel/style/revert" style="margin-top: 10px;">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit"
+                style="background: #ff9800; color: #fff; padding: 8px 14px; border: 0; border-radius: 6px; cursor: pointer;">
+          ↩️ Revertir a la versión anterior
+        </button>
+      </form>
+      <p style="font-size: 13px; color: #666;">
+        Revertir solo reactiva la versión previa: no gasta llamadas de IA.
+      </p>
+    {% endif %}
+
+    <hr>
+    <h2>Recalcular con IA</h2>
+    <p style="font-size: 13px; color: #666;">
+      Cada recálculo gasta 1 llamada de Gemini (free tier) y crea una versión
+      nueva. Los topes diarios siguen aplicando (plan §13).
+    </p>
+    <form method="post" action="/panel/style/refresh" style="display: inline-block; margin-right: 6px;">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit"
+              style="background: #2196f3; color: #fff; padding: 8px 14px; border: 0; border-radius: 6px; cursor: pointer;">
+        Recalcular si hay ediciones nuevas
+      </button>
+    </form>
+    <form method="post" action="/panel/style/force-refresh" style="display: inline-block;">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit"
+              style="background: #9c27b0; color: #fff; padding: 8px 14px; border: 0; border-radius: 6px; cursor: pointer;">
+        Forzar recálculo
+      </button>
+    </form>
+
+    <hr>
+    <h2>Editor</h2>
+    <p style="font-size: 13px; color: #666;">
+      Editá el JSON del perfil. Guardar crea una versión nueva (nunca pisa la
+      actual) y la valida contra el esquema del perfil: si el JSON es inválido
+      o idéntico al actual, no se guarda nada.
+    </p>
+    <form method="post" action="/panel/style/edit">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <textarea id="profile-json" name="profile" rows="20"
+                style="width: 100%; box-sizing: border-box; font: 12px monospace;">{{ pretty }}</textarea>
+      <p style="font-size: 13px; color: #666; margin: 6px 0;">
+        <span id="char-count">0 caracteres</span>
+      </p>
+      <div id="profile-preview"
+           style="border: 1px solid #ddd; border-radius: 6px; padding: 10px; background: #fafafa;"></div>
+      <br>
+      <button type="submit"
+              style="background: #4caf50; color: #fff; padding: 8px 14px; border: 0; border-radius: 6px; cursor: pointer;">
+        Guardar como versión nueva
+      </button>
+    </form>
+
+    <script>
+      // Contador y vista previa en vivo (plan §10.4). Los valores se insertan
+      // solo con textContent: el contenido del perfil es dato, nunca markup
+      // (plan §11.3). LABELS es el espejo de PROFILE_LABELS en panel.py.
+      const LABELS = {
+        languages: "Idiomas",
+        tone: "Tono",
+        formality: "Formalidad y cercanía",
+        humor: "Humor",
+        length_distribution: "Distribución de longitud",
+        greetings: "Saludos",
+        sign_offs: "Despedidas",
+        fillers: "Muletillas",
+        punctuation: "Puntuación",
+        emoji_palette: "Paleta de emojis",
+        emoji_frequency: "Frecuencia de emojis",
+        does: "Hace siempre",
+        avoids: "Evita siempre",
+        spam_policy: "Política ante spam",
+        emoji_only_policy: "Política emoji-only",
+        examples: "Ejemplos representativos"
+      };
+      const textarea = document.getElementById("profile-json");
+      const counter = document.getElementById("char-count");
+      const preview = document.getElementById("profile-preview");
+
+      function format(value) {
+        if (Array.isArray(value)) return value.map(format).join(" · ");
+        if (value !== null && typeof value === "object") {
+          return Object.entries(value)
+            .map(([key, item]) => key + ": " + format(item))
+            .join(", ");
+        }
+        return String(value);
+      }
+
+      function render() {
+        counter.textContent = textarea.value.length + " caracteres";
+        let parsed;
+        try {
+          parsed = JSON.parse(textarea.value);
+        } catch (error) {
+          preview.textContent = "JSON inválido: " + error.message;
+          return;
+        }
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          preview.textContent = "El perfil debe ser un objeto JSON.";
+          return;
+        }
+        const list = document.createElement("dl");
+        for (const [key, value] of Object.entries(parsed)) {
+          const term = document.createElement("dt");
+          term.textContent = LABELS[key] || key;
+          term.style.fontWeight = "bold";
+          term.style.marginTop = "8px";
+          const detail = document.createElement("dd");
+          detail.textContent = format(value);
+          detail.style.margin = "2px 0 0 16px";
+          list.append(term, detail);
+        }
+        preview.replaceChildren(list);
+      }
+
+      textarea.addEventListener("input", render);
+      render();
+    </script>
+  {% endif %}
+</body>
+</html>

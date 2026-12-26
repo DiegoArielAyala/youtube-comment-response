@@ -609,6 +609,37 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
     (`Decision publish` actor `panel`), repetido → 409; undo → 303; logout →
     cookie borrada. Nota: `uv sync` sin `--extra dev` desinstala
     pytest/ruff/httpx (usar `uv sync --extra dev`).
+- [x] **3.3b Editor de perfil de estilo**
+  - Entregable (diferido desde 2.2, §10.4): ver el perfil activo y su
+    historial en el panel, editarlo, revertir a la versión anterior y
+    recalcular con IA.
+  - Aceptación: sin sesión no se accede; ningún `GET` muta; la edición crea
+    una versión nueva sin pisar la activa; idéntico → 409; toda acción queda
+    auditada; cada recálculo gasta como mucho 1 llamada y solo con botón.
+  - Demo 2026-12-26 (checkpoint pendiente): `app/style.py` —
+    `save_manual_profile` (valida el JSON contra `StyleProfileSchema`,
+    idéntico → `ProfileUnchangedError` sin crear versión, vN+1
+    `source=MANUAL` + auditoría `style_edit`), `recalculate_profile(forced=)`
+    (`style_recalculate`) y `revert_profile` ahora audita `style_revert`;
+    `app/routes/panel.py` — `GET /panel/style` (vista, historial, editor) y 4
+    `POST` (`edit|revert|refresh|force-refresh`) con sesión + CSRF, `?notice=`
+    solo con mensajes whitelist (nunca se refleja el query), errores → 409
+    (idéntico / sin versión previa), 422 (JSON inválido / esquema / ejemplos
+    insuficientes), 502 (Gemini sin respuesta, sin volcar detalles upstream)
+    y 503 (topes); REFACTOR: `_fields_of` unifica el parseo de body.
+    `app/templates/panel_style.html` (nuevo): textarea JSON + contador y
+    vista previa en vivo con `textContent` (§11.3), link desde `panel.html`.
+    **Hallazgos corregidos con aprobación:** `AI_MAX_OUTPUT_TOKENS` 500→2048
+    y `thinking_budget=0` en `GeminiGenerator` para todos los modelos salvo
+    `*-lite` (lo rechaza con 400 y no piensa): el thinking compartía el tope
+    de salida y truncaba el JSON (`finish_reason=MAX_TOKENS`, 478 y ~1900
+    tokens de thinking observados el 2026-12-26). 21 tests nuevos
+    (`tests/test_panel_style.py`) + 2 en `tests/test_ai.py`; suite en verde,
+    ruff limpio. **Demo real (canal dev):** sin sesión → 303 login; vista con
+    contador/preview/editor; edit idéntico → 409 sin versión; edit → v2;
+    revert → v1; refresh sin ediciones → aviso `no_edits` sin llamada;
+    force-refresh → v3 con 1 llamada real; GETs de acción → 405; presupuesto
+    7/50 el día de la demo.
 - [ ] **3.4 Tailscale Serve**
   - Entregable: acceso privado desde PC y celular.
   - Aceptación: link de email funciona desde el teléfono en la tailnet.
@@ -767,6 +798,7 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 | 2026-12-23 | Email y links (3.1): cola de emails por `drafts.emailed_at` —1 email por comentario, se desencola en la **misma transacción** que sus tokens y su auditoría (fallo SMTP → borrador sigue en cola, sin tokens huérfanos); `app/tokens.py` se construyó en 3.1 porque los botones exigen links firmados (3.2 solo agrega las rutas): payload `draft\|action\|channel\|exp\|nonce` firmado con HMAC-SHA256 y únicamente su SHA-256 guardado en `approval_tokens`; SMTP con factory inyectable (`SMTP_HOST`/`SMTP_PORT`, default smtp.gmail.com:587) y settings `TOKEN_TTL_HOURS=72` / `EMAIL_MAX_PER_RUN=20` |
 | 2026-12-23 | Rutas de acción (3.2): `sign_action` usa `ttl: timedelta` en vez de `ttl_hours` (el link de undo dura `UNDO_WINDOW_MINUTES`=5 y no cabe en horas); el undo se emite en el `Location` del 303 de publish con `?undo=` (solo su hash queda en `approval_tokens`); el `POST` parsea el body con `parse_qs` a mano para no sumar la dependencia `python-multipart`; `rate limit`/CSRF del panel quedan para 3.3; publicación real (`comments.insert`) queda plugueable para la Fase 4 detrás de la misma `Decision` (opción A) |
 | 2026-12-24 | Panel + auth (3.3; scope y decisiones (a)/(a)/(a) aprobados): sesión **stateless** HMAC (`SESSION_SECRET`, cookie HttpOnly/SameSite=lax/Secure solo bajo https, `SESSION_TTL_HOURS=12`) en vez de tabla de sesiones; rate limit **en memoria** por IP (`LOGIN_MAX_ATTEMPTS`/`LOGIN_LOCKOUT_MINUTES`, 429 con cualquier contraseña dentro de la ventana); `argon2-cffi` agregado a `pyproject.toml` (ya estaba en el stack §3, solo faltaba declararlo); la máquina de estados se extrajo a `app/actions.py` compartida por links y panel (actor `link`/`panel` en la auditoría); CSRF = `HMAC(session_secret, "csrf"|sesión)` validado en todo `POST`; editor de estilo en el panel diferido a 3.3b |
+| 2026-12-26 | Editor de estilo en el panel (3.3b; opciones aprobadas por el usuario): textarea JSON + contador y vista previa en vivo (vanilla JS, solo `textContent`); guardado idéntico → **409 sin versión nueva**; **dos** botones de recálculo (`refresh` con `refresh_profile_if_due` → aviso `no_edits` si no hubo ediciones y 0 llamadas, y `force-refresh` que siempre rebuilda como `source=MANUAL`); `?notice=` solo con mensajes whitelist; auditorías `style_edit`/`style_revert`/`style_recalculate`; errores mapeados 409/422/502 (Gemini sin respuesta, sin volcar upstream)/503. Hallazgos corregidos con aprobación en la misma demo: `AI_MAX_OUTPUT_TOKENS` **500→2048** y **`thinking_budget=0`** en `GeminiGenerator` salvo modelos `*-lite` (los rechaza con 400 y no piensa): el thinking compartía el tope de salida y truncaba el JSON del perfil (`finish_reason=MAX_TOKENS`; 478 y ~1900 tokens de thinking observados) |
 
 ---
 
@@ -780,8 +812,9 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
   (demo de links) y **3.3** (login + acciones, probado en el navegador) —
   2.3/2.4/2.5/3.1 con checkpoint el 2026-12-23, 3.2 el 2026-12-24 y 3.3 el
   2026-12-25; 3.1+3.2 en `f7ac7fd`, 3.3 en un commit propio (2026-12-25).
-- **Abiertas:** 0.1 (cuenta Oracle Cloud), 3 (3.3b editor de estilo y
-  3.4 Tailscale Serve), 4 y 5.
+  **3.3b** (editor de estilo, demo 2026-12-26, checkpoint pendiente, sin
+  commit).
+- **Abiertas:** 0.1 (cuenta Oracle Cloud), 3 (3.4 Tailscale Serve), 4 y 5.
 
 **Pendientes de las fases ya cerradas:**
 - 0.1: cuenta Oracle Cloud + VM + bucket + clave SSH (§19). La API key de
@@ -808,14 +841,14 @@ Cada paso se revisa **antes** de implementar: objetivo, requisitos, criterio de 
 - Repo: todo pusheado a `origin/main` (2026-12-23): cierres de las fases 0.4,
   1.3, 2.1 (`1c0d8b9`) y 2.2 (`b6cb4d0`).
 
-**Siguiente paso:** **3.3b — Editor de perfil de estilo en el panel**
-(diferido desde 2.2: contador y vista previa, §10.4) y luego **3.4 —
-Tailscale Serve** para cerrar la Fase 3.
+**Siguiente paso:** **3.4 — Tailscale Serve** para cerrar la Fase 3
+(3.3b quedó demostrado el 2026-12-26, a la espera de checkpoint).
 
 Checkpoints recibidos: 2.3, 2.4, 2.5 y 3.1 el 2026-12-23; 3.2 el
 2026-12-24; **3.3 el 2026-12-25** (login probado en el navegador). 3.1+3.2
 commiteados en `f7ac7fd` y 3.3 en un commit propio; ambos pusheados a
-`origin/main` (2026-12-25). La evaluación
+`origin/main` (2026-12-25). **3.3b demostrado el 2026-12-26, checkpoint
+pendiente (sin commit).** La evaluación
 humana de estilo de los 10 borradores quedó cubierta por el checkpoint de
 2.3. La preparación de la Fase 3 (§7.0) se
 hizo el mismo día con la aprobación de la opción A.

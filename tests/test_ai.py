@@ -103,7 +103,7 @@ def test_generate_returns_model_text_and_records_the_call(
         {
             "prompt": "comment text",
             "model": "gemini-3.5-flash",
-            "max_output_tokens": 500,  # AI_MAX_OUTPUT_TOKENS default (profile needs ~373)
+            "max_output_tokens": 2048,  # AI_MAX_OUTPUT_TOKENS default (thinking + ~373 profile)
         }
     ]
     db_session.refresh(run)
@@ -270,7 +270,10 @@ def test_gemini_generator_sends_budget_and_reads_usage() -> None:
         {
             "model": "gemini-3.5-flash",
             "contents": "hi",
-            "config": {"max_output_tokens": 300},
+            "config": {
+                "max_output_tokens": 300,
+                "thinking_config": {"thinking_budget": 0},
+            },
         }
     ]
 
@@ -282,6 +285,33 @@ def test_gemini_generator_tolerates_missing_usage_metadata() -> None:
     result = generator.generate(prompt="hi", model="m", max_output_tokens=10)
 
     assert result == GenerationResult(text="ok", input_tokens=None, output_tokens=None)
+
+
+def test_gemini_generator_disables_thinking_on_flash() -> None:
+    """Thinking shares the output budget and truncated real profile JSON
+    (observed 478 and ~1900 thinking tokens inside the cap, 2026-12-26)."""
+    sdk = FakeSdkClient(response=SimpleNamespace(text="{}"))
+    generator = GeminiGenerator(sdk)
+
+    generator.generate(prompt="hi", model="gemini-3.5-flash", max_output_tokens=2048)
+
+    assert sdk.models.calls[0]["config"] == {
+        "max_output_tokens": 2048,
+        "thinking_config": {"thinking_budget": 0},
+    }
+
+
+def test_gemini_generator_skips_thinking_config_on_lite_models() -> None:
+    """``*-lite`` rejects ``thinking_config`` with 400 and never thinks anyway
+    (verified live on 2026-12-26: thoughts_token_count=None on every call)."""
+    sdk = FakeSdkClient(response=SimpleNamespace(text="{}"))
+    generator = GeminiGenerator(sdk)
+
+    generator.generate(
+        prompt="hi", model="gemini-3.5-flash-lite", max_output_tokens=2048
+    )
+
+    assert "thinking_config" not in sdk.models.calls[0]["config"]
 
 
 @pytest.mark.parametrize("code", [429, 500])

@@ -72,6 +72,14 @@ class ProfileGenerationError(StyleError):
     """The model returned something that is not a valid profile JSON."""
 
 
+class ProfileEditError(StyleError):
+    """The hand-edited profile JSON does not parse or violates the schema."""
+
+
+class ProfileUnchangedError(StyleError):
+    """The edit is identical to the active profile: no version is created."""
+
+
 class EditError(StyleError):
     """The edit is empty or leaves the draft unchanged (plan §8.4)."""
 
@@ -271,6 +279,116 @@ def record_edit(session: Session, draft: Draft, new_text: str) -> StyleExample:
     return example
 
 
+def save_manual_profile(
+    session: Session,
+    raw_text: str,
+    *,
+    channel_id: str,
+    actor: str = "panel",
+) -> StyleProfile:
+    """Validate a hand-edited profile JSON and store it as version N+1.
+
+    Plan §8.4: versions are immutable, so the edit never overwrites the
+    active row. The JSON must parse and validate against
+    ``StyleProfileSchema`` — the same contract the model must honour — and
+    must differ from the active profile: an identical version would learn
+    nothing and reset the feedback-loop counter (decision 2026-12-26).
+    Deactivation of the old row, the new row and the audit entry happen in
+    one transaction; nothing is written when validation fails.
+    """
+    active = _active_profile(session, channel_id)
+    if active is None:
+        raise MissingActiveProfile(
+            f"no active style profile for {channel_id}; run style-bootstrap first"
+        )
+    try:
+        profile_data = _parse_profile_json(raw_text)
+    except ProfileGenerationError as exc:
+        raise ProfileEditError(f"perfil inválido: {exc}") from exc
+    if profile_data == active.profile_json:
+        raise ProfileUnchangedError(
+            "el perfil editado es idéntico al activo: no se creó ninguna versión"
+        )
+
+    version = _next_version(session, channel_id)
+    # the partial unique index allows a single active row: deactivate first
+    session.execute(
+        update(StyleProfile)
+        .where(StyleProfile.channel_id == channel_id, StyleProfile.active.is_(True))
+        .values(active=False)
+    )
+    profile = StyleProfile(
+        channel_id=channel_id,
+        version=version,
+        profile_json=profile_data,
+        source=StyleProfileSource.MANUAL,
+        active=True,
+    )
+    session.add(profile)
+    session.flush()
+    session.add(
+        AuditLog(
+            channel_id=channel_id,
+            actor=actor,
+            action="style_edit",
+            entity="style_profile",
+            entity_id=str(profile.id),
+            meta={"version": version},
+        )
+    )
+    session.commit()
+    session.refresh(profile)
+    return profile
+
+
+def recalculate_profile(
+    session: Session,
+    settings: Settings,
+    client: AIClient,
+    *,
+    channel_id: str,
+    forced: bool,
+    actor: str = "panel",
+) -> StyleProfile | None:
+    """Entry point for the panel's two "recalculate" buttons (plan §8.4).
+
+    ``forced=False`` runs the feedback-loop job: one budgeted call only when
+    there are new edits since the newest version (``None`` when not due, so
+    the button can honestly report that nothing was spent). ``forced=True``
+    always rebuilds — a human explicitly asked — and records the version as
+    ``manual`` because the trigger was human, not the loop. Either way the
+    action is audited so the panel history shows what happened.
+    """
+    if forced:
+        profile = build_profile(
+            session,
+            settings,
+            client,
+            channel_id=channel_id,
+            source=StyleProfileSource.MANUAL,
+        )
+    else:
+        profile = refresh_profile_if_due(
+            session, settings, client, channel_id=channel_id
+        )
+    session.add(
+        AuditLog(
+            channel_id=channel_id,
+            actor=actor,
+            action="style_recalculate",
+            entity="style_profile",
+            entity_id=str(profile.id) if profile is not None else "",
+            meta={
+                "forced": forced,
+                "created": profile is not None,
+                "version": profile.version if profile is not None else None,
+            },
+        )
+    )
+    session.commit()
+    return profile
+
+
 def refresh_profile_if_due(
     session: Session,
     settings: Settings,
@@ -323,12 +441,16 @@ def refresh_profile_if_due(
     )
 
 
-def revert_profile(session: Session, *, channel_id: str) -> StyleProfile:
+def revert_profile(
+    session: Session, *, channel_id: str, actor: str = "human"
+) -> StyleProfile:
     """Reactivate the previous profile version (plan §8.4, decision B1).
 
     A flag swap, never a model call: the version history stays intact, exactly
     one row is active (partial unique index) and nothing is deleted, so a
-    revert can itself be reverted by re-running the refresh job.
+    revert can itself be reverted by re-running the refresh job. The swap is
+    audited (plan §11.1: every action leaves a trace); ``actor`` records
+    whether it came from the CLI (``human``) or the panel (``panel``).
     """
     active = _active_profile(session, channel_id)
     if active is None:
@@ -359,6 +481,16 @@ def revert_profile(session: Session, *, channel_id: str) -> StyleProfile:
         update(StyleProfile)
         .where(StyleProfile.id == previous.id)
         .values(active=True)
+    )
+    session.add(
+        AuditLog(
+            channel_id=channel_id,
+            actor=actor,
+            action="style_revert",
+            entity="style_profile",
+            entity_id=str(previous.id),
+            meta={"version": previous.version, "from_version": active.version},
+        )
     )
     session.commit()
     session.refresh(previous)

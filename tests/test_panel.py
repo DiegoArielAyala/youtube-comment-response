@@ -310,6 +310,11 @@ def test_no_panel_get_ever_mutates(
         f"/panel/drafts/{draft.id}/reject",
         f"/panel/drafts/{draft.id}/undo",
         f"/panel/drafts/{draft.id}/edit",
+        "/panel/style",  # 3.3b: style editor views and action URLs
+        "/panel/style/edit",
+        "/panel/style/revert",
+        "/panel/style/refresh",
+        "/panel/style/force-refresh",
     ):
         response = api.get(url, follow_redirects=False)
         assert response.status_code in (200, 405)
